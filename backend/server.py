@@ -335,6 +335,11 @@ def _load_existing():
             if zone.get("zone_id"):
                 d["zone_id"] = zone.get("zone_id")
                 d["zone_name"] = zone.get("name")
+            # 补光灯状态：mode 是配置的模式，on 是此刻是否通电。
+            # 两个都留着，看板才能区分「配置成常亮」和「灯实际亮着」。
+            if ev.get("light_mode"):
+                d["light_mode"] = ev["light_mode"]
+                d["light_on"] = bool(ev.get("light_on"))
             h = ev.get("health")
             if isinstance(h, dict) and h:
                 d["health"] = dict(h)
@@ -556,6 +561,14 @@ class Handler(BaseHTTPRequestHandler):
                         "load1": h.get("load1"),
                         "uptime_s": h.get("uptime_s"),
                         "fresh": (now - d.get("health_ts", 0)) <= 120,
+                    }
+                    # 补光灯：给一个中文标签，前端直接用，不用自己再映射
+                    lm = d.get("light_mode")
+                    item["light_summary"] = {
+                        "mode": lm,
+                        "on": bool(d.get("light_on")),
+                        "label": {"auto": "自动", "on": "常亮",
+                                  "off": "关闭"}.get(lm, "未知"),
                     }
                     ds.append(item)
             return self._send(200, json.dumps({"devices": ds}, ensure_ascii=False))

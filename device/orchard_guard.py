@@ -602,9 +602,9 @@ class AutoLight:
         return self.mode
 
     def label(self):
-        """给 UI 用的短标签。"""
+        """给 UI 用的短标签。反映「模式」，不是瞬时通电状态。"""
         if self.light is None:
-            return "灯不可用"
+            return "灯故障"
         return {"auto": "灯·自动", "on": "灯·常亮", "off": "灯·关"}[self.mode]
 
     # ---- auto 模式：按曝光判断 ----
@@ -964,6 +964,11 @@ class OrchardGuard:
             "desc": desc,
             "person_count": self.person_count,
             "device": _device_id(),
+            # 补光灯状态一起上报：mode 是配置的模式，on 是灯此刻是否通电。
+            # 之前不上报，后台看板完全看不到灯的真实状态，
+            # 出现「灯明明亮着、界面却显示关闭」时无从排查。
+            "light_mode": getattr(self.autolight, "mode", None),
+            "light_on": bool(getattr(self.autolight, "on", False)),
             "health": read_health(),
         }
         if extra:
@@ -1437,21 +1442,32 @@ class OrchardGuard:
         img.draw_string(12, 32, self.status, st_color, 0.6)
 
         # 补光灯按钮：点击在 auto → on → off 之间切换
-        # 亮灯用黄色实心块（呼应灯的存在感），灭灯用深色描边
+        #
+        # 显示的是「模式」(mode) 而不是「瞬时通电状态」(on)：
+        # 之前用 self.autolight.on 画按钮，auto 模式下灯亮不亮取决于环境光，
+        # 于是「配置成常亮」和「界面上看着亮」两件事对不上——
+        # 灯确实常亮但界面画成「关」(或者反过来)，用户完全不知道当前是什么模式。
+        # 现在：常亮=实心黄块，自动=黄块带「暗/亮」提示，关闭=深色描边。
         lx, ly, lw, lh = self._light_btn_rect()
-        lit = self.autolight.on
-        if lit:
+        light_mode = self.autolight.mode
+        light_label = self.autolight.label()
+        if light_mode == self.autolight.MODE_ON:
             img.draw_rect(lx, ly, lw, lh, image.COLOR_YELLOW, -1)
-            img.draw_string(lx + 10, ly + 8, self.autolight.label(),
-                            image.COLOR_BLACK, 0.5)
+            img.draw_string(lx + 10, ly + 8, light_label, image.COLOR_BLACK, 0.5)
+        elif light_mode == self.autolight.MODE_AUTO:
+            # 自动模式：黄块表示「灯可用」，角标说明当前是暗光自动亮还是已关
+            img.draw_rect(lx, ly, lw, lh, image.COLOR_YELLOW, -1)
+            img.draw_string(lx + 10, ly + 8, light_label, image.COLOR_BLACK, 0.5)
+            img.draw_string(lx + lw - 34, ly + 8,
+                            "亮" if self.autolight.on else "暗",
+                            image.COLOR_BLACK, 0.42)
         else:
             img.draw_rect(lx, ly, lw, lh, image.COLOR_BLACK, -1)
             img.draw_rect(lx, ly, lw, 2, image.COLOR_GRAY, -1)
             img.draw_rect(lx, ly, 2, lh, image.COLOR_GRAY, -1)
             img.draw_rect(lx + lw - 2, ly, 2, lh, image.COLOR_GRAY, -1)
             img.draw_rect(lx, ly + lh - 2, lw, 2, image.COLOR_GRAY, -1)
-            img.draw_string(lx + 10, ly + 8, self.autolight.label(),
-                            image.COLOR_GRAY, 0.5)
+            img.draw_string(lx + 10, ly + 8, light_label, image.COLOR_GRAY, 0.5)
 
         # 右上角：退出按钮
         badge = "在线" if self.online else "离线"
