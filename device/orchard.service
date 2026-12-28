@@ -1,0 +1,30 @@
+[Unit]
+Description=Orchard Guard Demo (果园智能感知)
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/orchard
+Environment=ORCHARD_CONFIG=/root/orchard/config.json
+# MaixPy 依赖这些动态库（与官方 launcher.service 保持一致）
+Environment=LD_LIBRARY_PATH=/usr/local/lib:/usr/lib:/opt/lib:/opt/usr/lib:/soc/lib
+Environment=PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
+# 1) 停 launcher 释放屏幕
+ExecStartPre=/bin/sh -c '/usr/bin/systemctl stop launcher.service || true'
+# 2) 清理 SenseVoice 残留进程。
+#    上一轮 Demo 被杀时它拉起的常驻服务不会退出，会占住 audiod/VO 内存池，
+#    导致新进程启动失败（AX_POOL_CreatePool failed / VO init failed）。
+#    实测这个坑踩了两次，必须在启动前清掉。
+ExecStartPre=/bin/sh -c 'for p in $(/usr/bin/pgrep -f "[s]ensevoice-maixcam2/server.py"); do /usr/bin/kill $p 2>/dev/null || true; done'
+ExecStartPre=/bin/sleep 3
+# 3) 启动 Demo
+ExecStart=/usr/bin/python3 /root/orchard/orchard_guard.py
+Restart=always
+RestartSec=8
+TimeoutStopSec=20
+StandardOutput=append:/root/orchard/service.log
+StandardError=append:/root/orchard/service.log
+
+[Install]
+WantedBy=multi-user.target

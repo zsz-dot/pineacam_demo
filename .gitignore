@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 运行时数据：事件日志、抓拍与回放帧（含游客/测试照片，不入库）
+backend/data/events.jsonl
+backend/data/shots/
+backend/data/*.json.tmp
+backend/data/*.bak
+backend/data/outbox.jsonl
+
+# 设备端运行产物
+device/*.log
+device/*.jpg
+device/outbox.jsonl
+device/__pycache__/
+
+# 临时与编辑器
+*.swp
+*.tmp
+.idea/
+.vscode/

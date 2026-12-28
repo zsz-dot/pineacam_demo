@@ -1,0 +1,8 @@
+id: orchard_guard
+name: Orchard Guard
+name[zh]: 果园智能感知
+version: 1.0.0
+icon: icon.png
+author: OpenBMB Demo
+desc: Orchard multimodal perception and visitor guidance
+desc[zh]: 果园多模态智能感知与游客引导

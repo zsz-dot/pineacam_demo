@@ -1,0 +1,676 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>果园值守 · 草莓A区</title>
+<style>
+/* 设计方向：果园值守手账 --------------------------------------------------
+   浅纸底 + 墨绿 + 果实红（只给告警）。数字用衬线体，像田间台账上记的数；
+   区块用发丝线分隔而不是套卡片；只有"今天到访"一个视觉重心。 */
+:root{
+  --paper:#F3F5EE; --paper-2:#E9EEE2; --ink:#1B2A1F; --ink-2:#3D4F43;
+  --muted:#75847A; --line:#CDD6C4; --line-2:#DDE4D5;
+  --green:#2E6B48; --green-soft:#DCE9DC; --fruit:#B4362A; --amber:#9A6B12;
+  --serif:"Songti SC","Source Han Serif SC","Noto Serif CJK SC",Georgia,serif;
+  --sans:-apple-system,"PingFang SC","Helvetica Neue","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0; background:var(--paper); color:var(--ink);
+  font:14px/1.65 var(--sans);
+  -webkit-font-smoothing:antialiased;
+  background-image:radial-gradient(circle at 12% 0%,#F8FAF4 0%,transparent 55%);
+}
+h1,h2,h3,p,dl,dd,dt,ul{margin:0;padding:0}
+button{font:inherit;color:inherit}
+
+/* 版头 */
+.masthead{
+  display:flex; align-items:flex-end; justify-content:space-between; gap:16px;
+  max-width:1280px; margin:0 auto; padding:34px 32px 16px;
+  border-bottom:1px solid var(--ink); position:relative;
+}
+.masthead::after{
+  content:""; position:absolute; left:32px; right:32px; bottom:-4px;
+  border-bottom:1px solid var(--line); display:block;
+}
+.brand{display:flex; align-items:center; gap:14px}
+.seal{
+  width:46px; height:46px; display:grid; place-items:center;
+  background:var(--green); color:#F7FAF3; font-family:var(--serif);
+  font-size:22px; font-weight:600; letter-spacing:1px;
+  border-radius:3px; box-shadow:inset 0 0 0 1px rgba(255,255,255,.25);
+}
+.brand h1{font-family:var(--serif); font-size:23px; font-weight:600; letter-spacing:2px}
+.brand .sub{font-size:12px; color:var(--muted); letter-spacing:.5px; margin-top:1px}
+.mast-right{display:flex; align-items:center; gap:16px; padding-bottom:4px}
+.clock{font-family:var(--serif); font-size:17px; font-variant-numeric:tabular-nums; color:var(--ink-2)}
+.live{display:flex; align-items:center; gap:6px; font-size:11px; color:var(--muted)}
+.live i{width:6px; height:6px; border-radius:50%; background:var(--green); animation:breathe 2.4s infinite}
+@keyframes breathe{0%,100%{opacity:1}50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.live i{animation:none}}
+
+main{max-width:1280px; margin:0 auto; padding:0 32px 64px}
+
+/* 头号指标：今日到访 */
+.lede{display:flex; align-items:flex-end; gap:48px; padding:26px 0 22px; border-bottom:1px solid var(--line)}
+.lede-main{min-width:220px}
+.cap{font-size:12px; color:var(--muted); letter-spacing:1px}
+.big{display:flex; align-items:baseline; gap:6px; margin:2px 0 2px}
+.big #k_person{
+  font-family:var(--serif); font-size:68px; font-weight:600; line-height:1;
+  font-variant-numeric:tabular-nums; letter-spacing:-1px; color:var(--ink);
+}
+.big em{font-style:normal; font-size:13px; color:var(--muted)}
+.aside{font-size:12px; color:var(--muted)}
+.ledger{display:flex; gap:0; margin-left:auto; flex-wrap:wrap}
+.ledger>div{padding:2px 26px; border-left:1px solid var(--line-2)}
+.ledger>div:first-child{padding-left:0; border-left:0}
+.ledger dt{font-size:11px; color:var(--muted); white-space:nowrap}
+.ledger dd{
+  font-family:var(--serif); font-size:27px; line-height:1.25; font-variant-numeric:tabular-nums;
+}
+.ledger dd.hot{color:var(--fruit)}
+
+/* 栅格 */
+.grid{display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.08fr); gap:0 56px; align-items:start}
+.col{padding-top:26px; min-width:0}
+.col+.col{border-left:1px solid var(--line-2); padding-left:56px; margin-left:-28px}
+
+/* 区块标题：小号墨绿字 + 发丝线，不用全大写 */
+.sec{display:flex; align-items:baseline; gap:10px; margin:0 0 12px}
+.sec h2{font-family:var(--serif); font-size:15px; font-weight:600; letter-spacing:1.5px; color:var(--ink)}
+.sec .hint{font-size:11px; color:var(--muted)}
+.sec .spacer{flex:1}
+.sec label{font-size:11px; color:var(--muted); display:flex; align-items:center; gap:5px; cursor:pointer}
+
+.sec+.sec{margin-top:34px}
+
+/* 设备：每条一栏，左细边表示在线 */
+.dev{padding:14px 0 14px 16px; border-left:2px solid var(--line); border-bottom:1px solid var(--line-2)}
+.dev:last-child{border-bottom:0}
+.dev.on{border-left-color:var(--green)}
+.dev.off{border-left-color:var(--fruit); opacity:.72}
+.dev-top{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+.dev-id{font-family:var(--serif); font-size:13.5px; letter-spacing:.3px}
+.chip{font-size:11px; color:var(--ink-2); background:var(--green-soft); padding:1px 8px; border-radius:2px}
+.dev-state{margin-left:auto; font-size:11px; color:var(--green); display:flex; align-items:center; gap:5px}
+.dev.off .dev-state{color:var(--fruit)}
+.dev-state i{width:5px; height:5px; border-radius:50%; background:currentColor}
+.watts{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:2px 20px; margin-top:12px}
+.watts>div{display:flex; flex-direction:column-reverse; gap:1px}
+.watts b{
+  font-family:var(--serif); font-size:19px; font-weight:600; line-height:1.2;
+  font-variant-numeric:tabular-nums; white-space:nowrap;
+}
+.watts b small{font-size:10px; color:var(--muted); font-family:var(--sans); margin-left:2px}
+.watts span{font-size:11px; color:var(--muted)}
+.watts .warn b{color:var(--amber)}
+.watts .err b{color:var(--fruit)}
+.dev-act{display:flex; gap:8px; margin-top:12px}
+.btn{
+  background:transparent; border:1px solid var(--line); color:var(--ink-2);
+  padding:4px 12px; font-size:11.5px; border-radius:2px; cursor:pointer;
+  transition:border-color .15s,color .15s,background .15s;
+}
+.btn:hover{border-color:var(--green); color:var(--green); background:var(--green-soft)}
+.btn.danger:hover{border-color:var(--fruit); color:var(--fruit); background:#F7E4E0}
+.btn:focus-visible{outline:2px solid var(--green); outline-offset:1px}
+
+/* 片区 */
+.zone{display:flex; align-items:center; gap:12px; padding:11px 0; border-bottom:1px solid var(--line-2)}
+.zone:last-child{border-bottom:0}
+.zone .nm{font-family:var(--serif); font-size:14.5px; letter-spacing:.5px}
+.zone .sub{font-size:11px; color:var(--muted)}
+.zone .grow{flex:1; min-width:0}
+.zone .now{font-family:var(--serif); font-size:20px; font-variant-numeric:tabular-nums; margin-left:auto}
+.zone .now small{font-size:11px; color:var(--muted); font-family:var(--sans); margin-left:2px}
+.st{font-size:11px; padding:1px 9px; border-radius:99px; border:1px solid}
+.st.ok{color:var(--green); border-color:#B6D3BE; background:var(--green-soft)}
+.st.warn{color:var(--amber); border-color:#E0C991; background:#F5EDD8}
+.st.err{color:var(--fruit); border-color:#E2B0A8; background:#F7E4E0}
+.meter{height:2px; background:var(--line-2); margin-top:7px; overflow:hidden}
+.meter i{display:block; height:100%; background:var(--green)}
+
+/* 曲线 */
+.chart{width:100%; height:auto; display:block; margin-top:4px}
+.chart .axis{stroke:var(--line); stroke-width:1}
+.chart .bar{fill:#C9DCCB; transition:fill .2s}
+.chart .bar:hover{fill:var(--green)}
+.chart .peak{fill:var(--green)}
+.chart text{font-size:10px; fill:var(--muted); font-family:var(--sans)}
+.chart .val{fill:var(--ink); font-family:var(--serif); font-size:10.5px}
+
+.writeup{margin-top:18px}
+.writeup .row{display:flex; justify-content:space-between; padding:5px 0; border-bottom:1px dotted var(--line); font-size:12.5px}
+.writeup .row:last-child{border-bottom:0}
+.writeup .row b{font-family:var(--serif); font-weight:600; font-variant-numeric:tabular-nums}
+.advice{
+  margin-top:16px; padding:12px 14px; background:var(--paper-2);
+  border-left:2px solid var(--green); font-size:12.5px; color:var(--ink-2);
+}
+.advice strong{font-family:var(--serif); letter-spacing:.5px}
+
+/* 事件流 */
+.stream{max-height:none}
+.ev{display:flex; gap:14px; padding:12px 0; border-bottom:1px solid var(--line-2)}
+.ev:last-child{border-bottom:0}
+.ev .thumb{
+  width:104px; height:78px; flex:none; background:var(--paper-2);
+  border:1px solid var(--line-2); cursor:zoom-in; overflow:hidden;
+}
+.ev .thumb img{width:100%; height:100%; object-fit:cover; display:block}
+.ev .body{min-width:0; flex:1}
+.ev .when{font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums}
+.ev .what{margin:1px 0 3px; font-size:13px; overflow-wrap:anywhere}
+.kind{font-family:var(--serif); font-size:11px; letter-spacing:.5px;
+  color:var(--green); border-bottom:1px solid #B6D3BE; margin-right:7px}
+.kind.alarm{color:var(--fruit); border-color:#E2B0A8}
+.kind.qa{color:var(--amber); border-color:#E0C991}
+.strip{display:flex; gap:4px; margin-top:7px; overflow-x:auto; padding-bottom:2px}
+.strip img{width:58px; height:44px; object-fit:cover; cursor:pointer; border:1px solid var(--line-2); flex:none}
+.strip img:hover,.strip img.on{border-color:var(--green)}
+.empty{padding:22px 0; color:var(--muted); font-size:12.5px}
+
+/* 弹层 */
+#modal{position:fixed; inset:0; background:rgba(20,30,22,.86); display:none;
+  align-items:center; justify-content:center; z-index:9; padding:24px}
+#modal.on{display:flex}
+#mimg{max-width:94vw; max-height:86vh; box-shadow:0 20px 60px rgba(0,0,0,.4)}
+.modal-bar{position:fixed; top:20px; right:26px; color:#E9EEE2; font-size:12px; cursor:pointer;
+  background:none; border:1px solid #ffffff44; padding:4px 12px; border-radius:2px}
+
+.sheet{position:fixed; inset:0; background:rgba(20,30,22,.5); display:none;
+  align-items:center; justify-content:flex-end; z-index:10}
+.sheet.on{display:flex}
+.sheet-in{
+  background:var(--paper); width:min(560px,100vw); height:100%; overflow:auto;
+  padding:28px 30px 40px; border-left:1px solid var(--ink);
+}
+.sheet h3{font-family:var(--serif); font-size:18px; letter-spacing:1px}
+.sheet .note{font-size:11.5px; color:var(--muted); margin-top:4px; line-height:1.6}
+.sheet label{display:block; font-size:11.5px; color:var(--muted); margin:16px 0 4px}
+.sheet input,.sheet textarea{
+  width:100%; background:#FBFCF8; border:1px solid var(--line); color:var(--ink);
+  padding:7px 9px; border-radius:2px; font:13px/1.5 var(--sans);
+}
+.sheet input:focus,.sheet textarea:focus{outline:none; border-color:var(--green)}
+.sheet textarea{min-height:150px; resize:vertical; font-family:var(--serif); font-size:12.5px; line-height:1.9}
+.row2{display:flex; gap:12px}
+.row2>div{flex:1}
+.sheet .acts{display:flex; gap:10px; justify-content:flex-end; margin-top:24px}
+.btn.primary{background:var(--green); border-color:var(--green); color:#F7FAF3; padding:7px 18px; font-size:12.5px}
+.btn.primary:hover{background:#245539; color:#fff}
+
+/* 顶栏工具 */
+.tools{display:flex; align-items:center; gap:8px}
+.tokline{display:flex; align-items:center; gap:8px; padding:10px 32px; max-width:1280px;
+  margin:0 auto; color:var(--muted); font-size:11.5px; flex-wrap:wrap;
+  border-bottom:1px solid var(--line-2)}
+.tokline[hidden]{display:none}
+.tokline input{background:#FBFCF8; border:1px solid var(--line); color:var(--ink);
+  padding:3px 8px; font:12px var(--sans); border-radius:2px; width:220px}
+.tokline input:focus{outline:none; border-color:var(--green)}
+.tokline .ok{color:var(--green)}
+
+@media (max-width:960px){
+  .masthead{padding:24px 20px 14px; flex-wrap:wrap; gap:8px}
+  main{padding:0 20px 48px}
+  .tokline{padding:10px 20px}
+  .grid{grid-template-columns:minmax(0,1fr); gap:0}
+  .col+.col{border-left:0; padding-left:0; margin-left:0; border-top:1px solid var(--line); margin-top:26px}
+  .lede{flex-wrap:wrap; gap:20px}
+  .ledger{margin-left:0; width:100%}
+  .ledger>div{padding:2px 18px 2px 0; border-left:0}
+  .big #k_person{font-size:54px}
+}
+</style></head>
+<body>
+
+<header class="masthead">
+  <div class="brand">
+    <div class="seal">果</div>
+    <div>
+      <h1>果园值守</h1>
+      <p class="sub" id="subtitle">草莓A区 · 现场感知</p>
+    </div>
+  </div>
+  <div class="mast-right">
+    <div class="clock" id="clock">--:--:--</div>
+    <div class="live"><i></i>同步中</div>
+    <button class="btn" id="tokbtn">令牌</button>
+    <button class="btn" id="cfgbtn">配置</button>
+  </div>
+</header>
+
+<div class="tokline" id="tokline" hidden>
+  <span>接口令牌</span>
+  <input id="tok" type="password" placeholder="留空即免鉴权">
+  <button class="btn" onclick="saveTok()">保存</button>
+  <span id="tokmsg"></span>
+</div>
+
+<main>
+  <section class="lede">
+    <div class="lede-main">
+      <div class="cap">今日到访</div>
+      <div class="big"><span id="k_person">–</span><em>人次</em></div>
+      <div class="aside" id="lede-note">等待设备上报</div>
+    </div>
+    <dl class="ledger">
+      <div><dt>当前在场</dt><dd id="k_now">0</dd></div>
+      <div><dt>越界告警</dt><dd id="k_alarm">0</dd></div>
+      <div><dt>累计事件</dt><dd id="k_total">0</dd></div>
+      <div><dt>在线点位</dt><dd id="k_zone">0</dd></div>
+    </dl>
+  </section>
+
+  <div class="grid">
+    <div class="col">
+      <div class="sec"><h2>设备</h2><span class="hint" id="dev-count"></span></div>
+      <div id="devices"><div class="empty">等待设备联机</div></div>
+
+      <div class="sec" style="margin-top:34px"><h2>片区</h2></div>
+      <div id="zones"><div class="empty">等待设备上报</div></div>
+
+      <div class="sec" style="margin-top:34px"><h2>客流分布</h2></div>
+      <div id="heat"><div class="empty">等待设备上报</div></div>
+
+      <div class="sec" style="margin-top:34px"><h2>分流</h2></div>
+      <div id="route"><div class="empty">等待设备上报</div></div>
+    </div>
+
+    <div class="col">
+      <div class="sec"><h2>近 24 小时</h2><span class="hint">按小时到访人次</span></div>
+      <div id="report"><div class="empty">正在汇总</div></div>
+
+      <div class="sec" style="margin-top:34px">
+        <h2>事件</h2>
+        <span class="spacer"></span>
+        <label><input type="checkbox" id="ev_all"> 含心跳</label>
+      </div>
+      <div id="events" class="stream"><div class="empty">等待设备上报</div></div>
+    </div>
+  </div>
+</main>
+
+<div id="modal"><button class="modal-bar" id="mclose">关闭</button><img id="mimg" alt="事件抓拍"></div>
+
+<div id="cfg" class="sheet">
+  <div class="sheet-in">
+    <h3>配置</h3>
+    <p class="note">保存后写入后台配置，设备 15 秒内拉取生效，无需重启。</p>
+    <label>片区编号</label><input id="c_zone_id" placeholder="A1">
+    <div class="row2">
+      <div><label>片区名称</label><input id="c_zone_name" placeholder="草莓A区"></div>
+      <div><label>备注</label><input id="c_zone_note" placeholder="草莓采摘区"></div>
+    </div>
+    <div class="row2">
+      <div><label>纬度</label><input id="c_lat" type="number" step="0.0001"></div>
+      <div><label>经度</label><input id="c_lng" type="number" step="0.0001"></div>
+    </div>
+    <label>警戒区（x / y / w / h，摄像头像素 640×480）</label>
+    <div class="row2">
+      <div><input id="c_az_x" type="number" placeholder="x"></div>
+      <div><input id="c_az_y" type="number" placeholder="y"></div>
+      <div><input id="c_az_w" type="number" placeholder="w"></div>
+      <div><input id="c_az_h" type="number" placeholder="h"></div>
+    </div>
+    <label>告警冷却（秒）与检测阈值</label>
+    <div class="row2">
+      <div><input id="c_cooldown" type="number" placeholder="30"></div>
+      <div><input id="c_conf" type="number" step="0.01" placeholder="0.45"></div>
+    </div>
+    <label>知识库（每行一条，问题=答案）</label>
+    <textarea id="c_kb" placeholder="草莓还有吗=草莓A区草莓充足"></textarea>
+    <div class="acts">
+      <button class="btn" id="cfgcancel">取消</button>
+      <button class="btn primary" id="cfgsave">保存并下发</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const TYPES={
+  intrusion:['越界闯入','alarm'], person_count:['客流统计',''], alarm:['语音告警','alarm'],
+  qa:['语音问答','qa'], crop:['作物异常','alarm'], system:['系统事件',''],
+  offline:['离线降级','alarm'], online:['恢复联机',''], health:['健康告警','alarm'],
+  command:['远程指令',''], test:['测试','']
+};
+const $api=id=>document.getElementById(id);
+
+// ---------- 接口令牌 ----------
+const API_TOKEN=localStorage.getItem('api_token')||'';
+function api(path){
+  const sep=path.includes('?')?'&':'?';
+  return path+(API_TOKEN?sep+'token='+encodeURIComponent(API_TOKEN):'');
+}
+function saveTok(){
+  const v=$('tok').value.trim();
+  if(v) localStorage.setItem('api_token',v); else localStorage.removeItem('api_token');
+  $('tokmsg').textContent='已保存，正在重新载入';
+  $('tokmsg').className='ok';
+  setTimeout(()=>location.reload(),500);
+}
+
+// ---------- 小工具 ----------
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function pad(n){return String(n).padStart(2,'0')}
+function fmt(ts){if(!ts) return '—'; const d=new Date(ts*1000);
+  return pad(d.getMonth()+1)+'/'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds())}
+function ago(ts){if(!ts) return '—'; const s=Math.max(0,Math.round(Date.now()/1000-ts));
+  if(s<60) return s+' 秒前'; if(s<3600) return Math.floor(s/60)+' 分钟前';
+  if(s<86400) return Math.floor(s/3600)+' 小时前'; return Math.floor(s/86400)+' 天前'}
+function dur(sec){ if(sec==null) return ['—',''];
+  if(sec>=86400) return [Math.floor(sec/86400)+' 天 '+Math.floor((sec%86400)/3600)+' 时',''];
+  if(sec>=3600) return [Math.floor(sec/3600)+' 时 '+Math.floor((sec%3600)/60)+' 分',''];
+  return [Math.floor(sec/60), '分钟'] }
+
+// ---------- 渲染：设备 ----------
+function renderDevices(dv){
+  const host=$('devices');
+  const list=(dv&&dv.devices)||[];
+  $('dev-count').textContent=list.length?list.length+' 台':'';
+  if(!list.length){ host.innerHTML='<div class="empty">等待设备联机</div>'; return; }
+  host.innerHTML=list.map(d=>{
+    const h=d.health_summary||{}, ok=!!h.fresh;
+    const cell=(label,val,unit,cls)=>{
+      const v=(val==null||val==='—')?'—':(val+(unit?'<small>'+unit+'</small>':''));
+      return '<div class="'+(cls||'')+'"><b>'+v+'</b><span>'+label+'</span></div>';
+    };
+    let cells='';
+    if(ok){
+      const tc=h.temp_c, ma=h.mem_avail_mb, ld=h.load1;
+      const [up,upu]=dur(h.uptime_s);
+      cells=cell('温度',tc!=null?tc.toFixed(1):null,'℃',tc>=70?'err':(tc>=60?'warn':''))+
+            cell('可用内存',ma,'MB',ma<40?'err':(ma<80?'warn':''))+
+            cell('负载',ld!=null?ld.toFixed(1):null,'',ld>=8?'err':(ld>=5?'warn':''))+
+            cell('已运行',up,upu,'');
+    }else{
+      cells=cell('温度',null,'')+cell('可用内存',null,'')+
+            cell('负载',null,'')+cell('已运行',null,'');
+    }
+    return '<div class="dev '+(d.online?'on':'off')+'">'+
+      '<div class="dev-top">'+
+        '<span class="dev-id">'+esc(d.device)+'</span>'+
+        (d.zone_name?'<span class="chip">'+esc(d.zone_name)+'</span>':'')+
+        '<span class="dev-state"><i></i>'+(d.online?'在线':'离线')+'</span>'+
+      '</div>'+
+      '<div class="watts">'+cells+'</div>'+
+      '<div class="dev-top" style="margin-top:10px">'+
+        '<span style="font-size:11px;color:var(--muted)">最近上报 '+fmt(d.last_seen)+
+        (ok?'':'　健康数据已过期')+'</span>'+
+      '</div>'+
+      '<div class="dev-act">'+
+        '<button class="btn" data-dev="'+esc(d.device)+'" data-cmd="restart_app">重启应用</button>'+
+        '<button class="btn" data-dev="'+esc(d.device)+'" data-cmd="refresh_config">刷新配置</button>'+
+        '<button class="btn danger" data-dev="'+esc(d.device)+'" data-cmd="reboot">重启设备</button>'+
+      '</div>'+
+    '</div>';
+  }).join('');
+  host.querySelectorAll('button[data-cmd]').forEach(b=>{
+    b.onclick=()=>runCommand(b.dataset.dev,b.dataset.cmd);
+  });
+}
+
+async function runCommand(dev,action){
+  if(action==='reboot'&&!confirm('重启 '+dev+' ？设备会离线约 1 分钟')) return;
+  try{
+    const r=await (await fetch(api('/api/command'),{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({device:dev,action})})).json();
+    if(r.ok) alert('已下发：'+(action==='restart_app'?'重启应用':action==='reboot'?'重启设备':'刷新配置'));
+    else alert('下发失败：'+(r.error||'未知错误'));
+  }catch(e){ alert('请求失败：'+e.message); }
+}
+
+// ---------- 渲染：片区 / 热力 / 分流 ----------
+function renderZones(s){
+  const host=$('zones');
+  if(!s.zones||!s.zones.length){ host.innerHTML='<div class="empty">等待设备上报</div>'; return; }
+  host.innerHTML=s.zones.map(z=>{
+    const c=z.count|0;
+    const st=c>8?['err','拥挤']:c>4?['warn','偏多']:['ok','正常'];
+    return '<div class="zone">'+
+      '<div class="grow"><div class="nm">'+esc(z.name||z.zone_id)+'</div>'+
+      '<div class="sub">'+esc(z.zone_id)+'　最近 '+fmt(z.last_seen)+'</div></div>'+
+      '<div class="now">'+c+'<small>人</small></div>'+
+      '<span class="st '+st[0]+'">'+st[1]+'</span>'+
+    '</div>';
+  }).join('');
+}
+
+function renderHeat(h){
+  const host=$('heat');
+  if(!h.zones||!h.zones.length){ host.innerHTML='<div class="empty">等待设备上报</div>'; return; }
+  host.innerHTML=h.zones.map(z=>{
+    const max=Math.max(1,...h.zones.map(x=>x.count|0));
+    const pct=Math.round((z.count|0)/max*100);
+    return '<div class="zone"><div class="grow">'+
+      '<div class="nm">'+esc(z.name)+
+        (z.stale?' <span class="st err" style="font-size:10px">离线</span>':'')+'</div>'+
+      '<div class="meter"><i style="width:'+pct+'%"></i></div>'+
+      '<div class="sub" style="margin-top:5px">近 30 分钟峰值 '+(z.count|0)+' 人</div>'+
+      '</div></div>';
+  }).join('');
+}
+
+function renderRoute(rt){
+  const host=$('route');
+  const recs=rt.recommendations||[];
+  if(recs.length){
+    host.innerHTML=recs.map(r=>
+      '<div class="zone"><div class="grow"><div class="nm">'+esc(r.from_name)+' → '+esc(r.to_name)+'</div>'+
+      '<div class="sub">'+esc(r.from_name)+' 人流偏多，引导至 '+esc(r.to_name)+'（当前 '+(r.count|0)+' 人）</div>'+
+      '</div><span class="st warn">分流</span></div>').join('');
+    return;
+  }
+  const n=(rt.zones||[]).length;
+  const why=n<2?'仅 '+n+' 个点位，需 2 个以上且单点位 ≥5 人才会给出分流建议'
+               :'各点位客流平稳，暂时无需分流';
+  host.innerHTML='<div class="empty">'+esc(why)+'</div>';
+}
+
+// ---------- 渲染：报表 ----------
+function renderReport(rp){
+  const host=$('report');
+  if(!rp||!rp.sample_size){ host.innerHTML='<div class="empty">数据不足，正在积累</div>'; return; }
+  const visits=rp.visits_by_hour||{};
+  const vals=[]; for(let h=0;h<24;h++) vals.push(Number(visits[String(h)]||0));
+  const maxV=Math.max(1,...vals);
+  const W=520, H=138, L=20, R=6, T=16, B=22;
+  const bw=(W-L-R)/24;
+  let bars='', ticks='', labels='';
+  vals.forEach((v,h)=>{
+    const x=L+h*bw, hh=Math.max(0,(H-T-B)*(v/maxV));
+    const y=H-B-hh;
+    if(v>0){
+      bars+='<rect class="bar'+(v===maxV&&maxV>1?' peak':'')+'" x="'+(x+1.5).toFixed(1)+
+            '" y="'+y.toFixed(1)+'" width="'+(bw-3).toFixed(1)+'" height="'+hh.toFixed(1)+
+            '" rx="1"><title>'+pad(h)+':00 · '+v+' 人次</title></rect>';
+      if(v===maxV&&v>1)
+        labels+='<text class="val" x="'+(x+bw/2).toFixed(1)+'" y="'+(y-4).toFixed(1)+
+                '" text-anchor="middle">'+v+'</text>';
+    }else{
+      bars+='<rect class="bar" x="'+(x+1.5).toFixed(1)+'" y="'+(H-B-1).toFixed(1)+
+            '" width="'+(bw-3).toFixed(1)+'" height="1" opacity=".5"/>';
+    }
+  });
+  [0,8,16,23].forEach(h=>{
+    const x=(L+h*bw+bw/2).toFixed(1);
+    ticks+='<text x="'+x+'" y="'+(H-6)+'" text-anchor="middle">'+pad(h)+'</text>';
+  });
+  let peak='—', quiet='—';
+  const p=rp.avg_peak||[], q=rp.avg_quiet||[];
+  if(p.length&&p[0].avg>0) peak=p[0].label;
+  if(q.length) quiet=q[0].label;
+  host.innerHTML=
+    '<svg class="chart" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="近 24 小时每小时到访人次">'+
+      '<line class="axis" x1="'+L+'" y1="'+(H-B)+'" x2="'+(W-R)+'" y2="'+(H-B)+'"/>'+
+      bars+labels+ticks+
+    '</svg>'+
+    '<div class="writeup">'+
+      '<div class="row"><span>到访合计</span><b>'+(rp.visits|0)+' 人次</b></div>'+
+      '<div class="row"><span>最忙时段</span><b>'+esc(peak)+'</b></div>'+
+      '<div class="row"><span>最闲时段</span><b>'+esc(quiet)+'</b></div>'+
+      '<div class="row"><span>覆盖设备</span><b>'+(rp.devices|0)+' 台</b></div>'+
+    '</div>'+
+    '<div class="advice"><strong>采摘建议</strong>　'+esc((rp.recommendation||{}).suggestion||'暂无')+'</div>';
+}
+
+// ---------- 渲染：事件 ----------
+let _stripTimer=null;
+function renderEvents(ev,total){
+  const host=$('events');
+  const all=(ev.events||[]);
+  const showAll=$('ev_all')&&$('ev_all').checked;
+  const list=showAll?all:all.filter(x=>x.type!=='person_count');
+  if(!list.length){
+    host.innerHTML='<div class="empty">'+
+      (all.length&&!showAll?'目前只有客流心跳，勾选「含心跳」可查看':'暂无事件')+'</div>';
+    return;
+  }
+  host.innerHTML=list.map(x=>{
+    const t=TYPES[x.type]||[x.type,''];
+    const isAlarm=t[1]==='alarm';
+    const img=x.shot_id?'<div class="thumb"><img src="/shot/'+esc(x.shot_id)+'" loading="lazy" alt="事件抓拍"></div>':'';
+    const strip=(x.replay_saved&&x.replay_saved.length)?
+      '<div class="strip" data-ev="'+esc(x.shot_id||'')+'">'+
+        x.replay_saved.map(f=>'<img src="/shot/'+esc(f.file)+'" loading="lazy" alt="回放 '+f.offset_s+' 秒" data-off="'+f.offset_s+'">').join('')+
+      '</div>':'';
+    const meta=[x.zone&&x.zone.name,x.person_count!=null?x.person_count+' 人':''].filter(Boolean).join('　');
+    return '<div class="ev">'+img+
+      '<div class="body">'+
+        '<div class="when">'+fmt(x.ts)+
+          (meta?'　'+esc(meta):'')+'</div>'+
+        '<div class="what"><span class="kind '+(isAlarm?'alarm':t[1])+'">'+esc(t[0])+'</span>'+
+          esc(x.desc||x.message||'')+'</div>'+
+        strip+
+      '</div></div>';
+  }).join('');
+  host.querySelectorAll('.thumb img').forEach(i=>{
+    i.onclick=()=>{ $('mimg').src=i.src; $('modal').classList.add('on'); };
+  });
+  host.querySelectorAll('.strip').forEach(box=>{
+    const imgs=[...box.querySelectorAll('img')];
+    imgs.forEach(img=>{
+      img.onclick=()=>{
+        clearInterval(_stripTimer);
+        let i=imgs.indexOf(img);
+        const step=()=>{
+          imgs.forEach(x=>x.classList.remove('on'));
+          if(imgs[i]) imgs[i].classList.add('on');
+          $('mimg').src=imgs[i].src;
+          $('modal').classList.add('on');
+          i=(i+1)%imgs.length;
+        };
+        step();
+        _stripTimer=setInterval(step,800);
+      };
+    });
+  });
+}
+
+function stopStrip(){ clearInterval(_stripTimer); _stripTimer=null; }
+$('mclose').onclick=()=>{ stopStrip(); $('modal').classList.remove('on'); };
+$('modal').onclick=e=>{ if(e.target.id==='modal'){ stopStrip(); $('modal').classList.remove('on'); } };
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){ stopStrip(); $('modal').classList.remove('on'); $('cfg').classList.remove('on'); }
+});
+
+// ---------- 主轮询 ----------
+async function poll(){
+  try{
+    const s=await (await fetch(api('/api/stats'))).json();
+    const nowS=Date.now()/1000;
+    $('k_total').textContent=s.total||0;
+    $('k_alarm').textContent=(s.by_type.intrusion||0);
+    if((s.by_type.intrusion||0)>0) $('k_alarm').classList.add('hot');
+    $('k_zone').textContent=(s.zones||[]).filter(z=>nowS-(z.last_seen||0)<=120).length;
+
+    // 当前在场：取最近一次客流事件的 person_count
+    try{
+      // 多取一些：最新 N 条可能全是 20 秒一次的心跳，
+      // 取太少会让「过滤掉心跳」后的列表变空（实测 60 条全是 person_count）。
+      const ev0=await (await fetch(api('/api/events?limit=300'))).json();
+      const lastOne=(ev0.events||[]).find(e=>e.type==='person_count');
+      $('k_now').textContent=lastOne?(lastOne.person_count|0):0;
+      renderEvents(ev0);
+    }catch(e){}
+
+    renderZones(s);
+
+    try{ renderHeat(await (await fetch(api('/api/heat'))).json()); }catch(e){}
+    try{ renderRoute(await (await fetch(api('/api/route'))).json()); }catch(e){}
+    try{ renderDevices(await (await fetch(api('/api/devices'))).json()); }catch(e){}
+    try{
+      const rp=await (await fetch(api('/api/report'))).json();
+      if(rp&&rp.visits!=null){
+        $('k_person').textContent=rp.visits|0;
+        $('lede-note').textContent = rp.sample_size
+          ? '近 24 小时 · 样本 '+rp.sample_size.toLocaleString()+' 条'
+          : '数据不足，正在积累';
+      }
+      renderReport(rp);
+    }catch(e){}
+
+    // 副标题用当前片区名
+    if(s.zones&&s.zones.length){
+      const z=s.zones[0];
+      $('subtitle').textContent=(z.name||z.zone_id)+' · 现场感知';
+    }
+  }catch(e){ /* 网络抖动时保持上一屏 */ }
+}
+
+// ---------- 配置面板 ----------
+async function openCfg(){
+  try{
+    const d=await (await fetch(api('/api/config'))).json();
+    const c=d.config||{}, z=c.zone||{}, az=c.alarm_zone||{};
+    $('c_zone_id').value=z.zone_id||''; $('c_zone_name').value=z.name||'';
+    $('c_zone_note').value=z.note||''; $('c_lat').value=z.lat??''; $('c_lng').value=z.lng??'';
+    $('c_az_x').value=az.x??''; $('c_az_y').value=az.y??'';
+    $('c_az_w').value=az.w??''; $('c_az_h').value=az.h??'';
+    $('c_cooldown').value=c.alarm_cooldown_s??''; $('c_conf').value=c.person_conf??'';
+    const kb=c.kb||{};
+    $('c_kb').value=Object.keys(kb).map(k=>k+'='+kb[k]).join('\n');
+    $('cfg').classList.add('on');
+  }catch(e){ alert('读取配置失败：'+e.message); }
+}
+$('cfgbtn').onclick=openCfg;
+$('cfgcancel').onclick=()=>$('cfg').classList.remove('on');
+$('cfg').onclick=e=>{ if(e.target.id==='cfg') $('cfg').classList.remove('on'); };
+$('cfgsave').onclick=async()=>{
+  const kb={};
+  $('c_kb').value.split('\n').forEach(line=>{
+    const i=line.indexOf('=');
+    if(i>0){ const k=line.slice(0,i).trim(), v=line.slice(i+1).trim(); if(k&&v) kb[k]=v; }
+  });
+  const patch={
+    kb,
+    zone:{zone_id:$('c_zone_id').value.trim()||'A1', name:$('c_zone_name').value.trim(),
+          lat:parseFloat($('c_lat').value)||0, lng:parseFloat($('c_lng').value)||0,
+          note:$('c_zone_note').value.trim()},
+    alarm_zone:{x:parseInt($('c_az_x').value,10)||0, y:parseInt($('c_az_y').value,10)||0,
+                w:parseInt($('c_az_w').value,10)||520, h:parseInt($('c_az_h').value,10)||330}
+  };
+  if($('c_cooldown').value) patch.alarm_cooldown_s=parseInt($('c_cooldown').value,10);
+  if($('c_conf').value) patch.person_conf=parseFloat($('c_conf').value);
+  try{
+    const r=await (await fetch(api('/api/config'),{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)})).json();
+    if(r.ok){ $('cfg').classList.remove('on'); poll(); } else alert('保存失败');
+  }catch(e){ alert('保存失败：'+e.message); }
+};
+
+window.addEventListener('DOMContentLoaded',()=>{
+  const t=localStorage.getItem('api_token');
+  if(t) $('tok').value=t;
+  if($('ev_all')) $('ev_all').onchange=()=>poll();
+  $('tokbtn').onclick=()=>{ const el=$('tokline'); el.hidden=!el.hidden; };
+});
+setInterval(()=>{ $('clock').textContent=new Date().toLocaleTimeString('zh-CN',{hour12:false}); },1000);
+poll(); setInterval(poll,3000);
+</script>
+</body></html>

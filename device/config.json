@@ -1,0 +1,60 @@
+{
+  "zone": {
+    "zone_id": "A1",
+    "name": "草莓A区",
+    "lat": 30.2741,
+    "lng": 120.1551,
+    "note": "草莓采摘区，含草莓 A/B 两垄"
+  },
+  "backend_url": "http://192.168.31.188:8088",
+  "yolo_model": "/root/models/yolo11n.mud",
+  "tts_model": "/root/models/melotts/melotts-zh.mud",
+  "person_conf": 0.45,
+  "iou_th": 0.45,
+  "alarm_zone": {
+    "x": 60,
+    "y": 150,
+    "w": 520,
+    "h": 330
+  },
+  "alarm_enabled": true,
+  "alarm_cooldown_s": 30.0,
+  "count_report_interval_s": 20.0,
+  "qa_always_listen": true,
+  "kb": {
+    "草莓还有吗": "草莓A区草莓充足，建议前往A区东侧垄采摘。",
+    "卫生间": "园区卫生间在入口广场北侧，从这里直走约80米即可看到蓝色指示牌。",
+    "洗手间在哪": "园区卫生间在入口广场北侧，直走约80米，蓝色指示牌。",
+    "怎么走": "沿主路直行即可，园区各点位之间都有指示牌和地面引导线。",
+    "草莓多少钱": "草莓采摘每斤28元，进园免费。",
+    "这里有什么": "当前是草莓A区，主要种植草莓，兼有少量小番茄。",
+    "出口": "出口在园区南门，从这里返回约100米。"
+  },
+  "default_answer": "这里是阳光果园，当前点位是{zone}。{note}您可以在屏幕下方提问，我会为您播报。",
+  "offline_answers": [
+    "您好，当前网络不稳定，请稍后再试。",
+    "网络暂时不可用，本点位的基础监测与告警仍在正常工作。"
+  ],
+  "qa_mode": "wake",
+  "wake_words": [
+    "你好果园",
+    "小果小果",
+    "你好小果",
+    "果园助手"
+  ],
+  "test_image": "",
+  "alarm_confirm_frames": 3,
+  "alarm_min_area": 1200,
+  "alarm_gap_frames": 4,
+  "count_window_size": 5,
+  "crop_check_interval_s": 0,
+  "wake_min_rms": 200,
+  "question_min_rms": 150,
+  "wake_listen_ms": 1500,
+  "wake_interval_s": 2.5,
+  "replay_enabled": true,
+  "replay_frames": 30,
+  "replay_interval_s": 1.0,
+  "light_duty": 60,
+  "light_mode": "auto"
+}
