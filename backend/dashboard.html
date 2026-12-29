@@ -401,6 +401,20 @@ const TYPES={
 };
 const $api=id=>document.getElementById(id);
 
+// ---------- 全局错误捕获 ----------
+// 页面上任何一个脚本异常都会让后续逻辑静默失效（之前踩过：
+// 整段脚本不执行，页面永远显示「等待板端上报…」）。
+// 这里把错误显示出来，并让抓拍等流程能给出提示而不是静默卡住。
+window.__lastError = '';
+window.addEventListener('error', e=>{
+  window.__lastError = (e.message||'未知错误') + (e.filename?(' @ '+e.filename+':'+e.lineno):'');
+  console.error('[dashboard] 未捕获异常:', window.__lastError);
+});
+window.addEventListener('unhandledrejection', e=>{
+  window.__lastError = 'Promise 未处理: ' + (e.reason && e.reason.message || e.reason);
+  console.error('[dashboard] Promise 未处理:', window.__lastError);
+});
+
 // ---------- 接口令牌 ----------
 const API_TOKEN=localStorage.getItem('api_token')||'';
 function api(path){
@@ -533,7 +547,7 @@ async function _pollSnapshot(){
       clearInterval(w.timer);
       _snapWatch=null;
       if(w.btn){ w.btn.disabled=false; w.btn.textContent=w.label; }
-      openShotDraw('/shot/'+hit.shot_id);
+      openShotDraw('/shot/'+hit.shot_id+'.jpg');
       return;
     }
   }catch(e){ /* 继续等 */ }
@@ -547,11 +561,15 @@ async function _pollSnapshot(){
 
 function openShotDraw(src){
   // 打开大图并自动进入「绘制区域」模式，方便直接画框
-  $('mimg').src=src;
+  const img=$('mimg');
+  // 先换图，再显示弹层：图片加载完才知道显示尺寸，画布才能对上
+  img.src=src;
   $('modal').classList.add('on');
   rtoolsShow(true);
   rload();
   setDrawMode('region');
+  // 图片可能命中缓存，load 事件不一定触发，这里主动补一次重绘
+  if(img.complete && img.naturalWidth) rrenderSoon();
 }
 
 // ---------- 渲染：片区 / 热力 / 分流 ----------
@@ -663,7 +681,7 @@ function renderEvents(ev,total){
   host.innerHTML=list.map(x=>{
     const t=TYPES[x.type]||[x.type,''];
     const isAlarm=t[1]==='alarm';
-    const img=x.shot_id?'<div class="thumb"><img src="/shot/'+esc(x.shot_id)+'" loading="lazy" alt="事件抓拍"></div>':'';
+    const img=x.shot_id?'<div class="thumb"><img src="/shot/'+esc(x.shot_id)+'.jpg" loading="lazy" alt="事件抓拍"></div>':'';
     const strip=(x.replay_saved&&x.replay_saved.length)?
       '<div class="strip" data-ev="'+esc(x.shot_id||'')+'">'+
         x.replay_saved.map(f=>'<img src="/shot/'+esc(f.file)+'" loading="lazy" alt="回放 '+f.offset_s+' 秒" data-off="'+f.offset_s+'">').join('')+
@@ -680,10 +698,13 @@ function renderEvents(ev,total){
   }).join('');
   host.querySelectorAll('.thumb img').forEach(i=>{
     i.onclick=()=>{
+      // 用 i.src（绝对地址，浏览器已解析过），避免相对路径拼错
       $('mimg').src=i.src;
       $('modal').classList.add('on');
       rtoolsShow(true);        // 打开绘制工具
       rload();                // 载入已有区域
+      const im=$('mimg');
+      if(im.complete && im.naturalWidth) rrenderSoon();
     };
   });
   host.querySelectorAll('.strip').forEach(box=>{
@@ -728,8 +749,15 @@ $('mclose').onclick=mcloseAll;
 $('modal').onclick=e=>{ if(e.target.id==='modal') mcloseAll(); };
 
 // 打开大图时载入区域，并在图片加载完成后重绘（画布尺寸依赖图片显示尺寸）
-$('mimg').onload=()=>{ rrender(); };
-$('mimg').onerror=()=>{ rrender(); };
+// 图片加载后重绘画布（画布尺寸依赖图片显示尺寸）。
+// 用 rAF 等一帧：图片 load 事件触发时布局可能还没算完，
+// 此时 clientWidth 还是 0，画布会被设成 0 尺寸。
+// 主动抓拍走 openShotDraw，先设 src 再显示弹层，顺序更容易撞上这个坑。
+function rrenderSoon(){
+  requestAnimationFrame(()=>{ rrender(); requestAnimationFrame(()=>rrender()); });
+}
+$('mimg').onload=()=>{ rrenderSoon(); };
+$('mimg').onerror=()=>{ rrenderSoon(); };
 
 // ---- 绘制交互 ----
 // 画布默认 pointer-events:none（不挡图片的点击，比如放大查看）；
@@ -1130,5 +1158,6 @@ window.addEventListener('DOMContentLoaded',()=>{
 });
 setInterval(()=>{ $('clock').textContent=new Date().toLocaleTimeString('zh-CN',{hour12:false}); },1000);
 poll(); setInterval(poll,3000);
+
 </script>
 </body></html>

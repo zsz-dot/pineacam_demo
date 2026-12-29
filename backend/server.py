@@ -691,6 +691,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps({"version": digest}, ensure_ascii=False))
         if u.path.startswith("/shot/"):
             name = os.path.basename(u.path[len("/shot/"):])
+            # 事件里的 shot_id 不含扩展名（存盘时才加 .jpg），
+            # 这里补上，免得调用方漏写扩展名就 404。
+            if name and not name.endswith(".jpg"):
+                if os.path.isfile(os.path.join(SHOTS, name + ".jpg")):
+                    name = name + ".jpg"
             path = os.path.join(SHOTS, name)
             if not name.endswith(".jpg") or not os.path.isfile(path):
                 return self._send(404, b'{"error":"not found"}')
