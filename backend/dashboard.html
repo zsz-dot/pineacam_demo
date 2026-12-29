@@ -736,7 +736,15 @@ async function poll(){
     try{
       // 多取一些：最新 N 条可能全是 20 秒一次的心跳，
       // 取太少会让「过滤掉心跳」后的列表变空（实测 60 条全是 person_count）。
-      const ev0=await (await fetch(api('/api/events?limit=300'))).json();
+      // 实际踩过：现场只有心跳、没事件时，300 条全是心跳（约 100 分钟），
+      // 最近的抓拍图（2 小时前）根本进不了列表 —— 于是「事件」区空白，
+      // 也就没有缩略图可点、没法打开画框。
+      // 所以：先取 300 条，若过滤后为空则放大范围再取一次。
+      let ev0=await (await fetch(api('/api/events?limit=300'))).json();
+      const hasReal=(ev0.events||[]).some(e=>e.type!=='person_count');
+      if(!hasReal){
+        try{ ev0=await (await fetch(api('/api/events?limit=3000'))).json(); }catch(e){}
+      }
       const lastOne=(ev0.events||[]).find(e=>e.type==='person_count');
       $('k_now').textContent=lastOne?(lastOne.person_count|0):0;
       renderEvents(ev0);
