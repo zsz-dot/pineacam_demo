@@ -248,6 +248,12 @@ def _touch_device(ev):
     if isinstance(rc, dict) and rc:
         d["region_counts"] = {str(k): int(v or 0) for k, v in rc.items()}
         d["region_counts_ts"] = ev.get("ts", time.time())
+    # 补光灯状态：mode 是配置的模式，on 是此刻是否通电。
+    # 实时上报路径也要记，之前只写进了历史恢复路径，
+    # 结果 /api/devices 的 light_summary 一直是 Unknown。
+    if ev.get("light_mode"):
+        d["light_mode"] = ev["light_mode"]
+        d["light_on"] = bool(ev.get("light_on"))
     if dev in _offline_alerted:
         _offline_alerted.discard(dev)
         _push_webhook("设备恢复在线", "%s（%s）已恢复上报" % (dev, d.get("zone_name")), "info")
