@@ -216,6 +216,14 @@ main{max-width:1280px; margin:0 auto; padding:0 32px 64px}
   padding:7px 14px; font-size:12px; cursor:pointer; border-radius:2px}
 #rtools button:hover{border-color:#7ee787; color:#7ee787}
 #rtools button.act{border-color:#7ee787; color:#7ee787}
+#rtools button:disabled{opacity:.5; cursor:default}
+/* 下发状态提示条：告诉用户改动是否已保存、什么时候生效 */
+#rstat{position:fixed; left:26px; bottom:66px; display:none; z-index:11;
+  background:rgba(20,30,22,.94); color:#E9EEE2; border:1px solid #ffffff33;
+  padding:7px 13px; font-size:12px; border-radius:2px; max-width:420px; line-height:1.5}
+#rstat.on{display:block}
+#rstat.dirty{border-color:#ffcf4d; color:#ffcf4d}
+#rstat.ok{border-color:#7ee787; color:#7ee787}
 #rname{position:fixed; top:20px; left:50%; transform:translateX(-50%); display:none; z-index:11;
   background:rgba(20,30,22,.94); border:1px solid #ffffff33; padding:6px 12px; border-radius:2px}
 #rname.on{display:block}
@@ -354,6 +362,8 @@ main{max-width:1280px; margin:0 auto; padding:0 32px 64px}
   <button id="rclear">清空</button>
   <button id="rsave">保存并下发</button>
 </div>
+
+<div id="rstat"></div>
 
 <div id="rname"><label>区域名</label><input id="rnameinput" placeholder="例如：草莓A区" maxlength="24"></div>
 
@@ -767,19 +777,6 @@ $('rcanvas').addEventListener('mousemove',rmove);
 window.addEventListener('mouseup',rup);
 $('rcanvas').addEventListener('click',rpick);
 
-// 两个绘制按钮互斥：点哪个就进哪个模式，再点一次退出
-function setDrawMode(mode){
-  // mode: 'region' | 'alarm' | null
-  RSTATE.drawMode = mode || 'region';
-  RSTATE.drawing = !!mode;
-  const btnR=$('rdraw'), btnA=$('rdrawaz');
-  const stage=$('mstage');
-  if(btnR) btnR.classList.toggle('act', mode==='region');
-  if(btnA) btnA.classList.toggle('act', mode==='alarm');
-  if(btnR) btnR.textContent = mode==='region' ? '绘制中（拖拽画框）' : '绘制区域';
-  if(btnA) btnA.textContent = mode==='alarm' ? '画警戒区中（拖拽）' : '绘制警戒区';
-  if(stage) stage.classList.toggle('draw', !!mode);
-}
 $('rdraw').onclick=()=>{
   // 已在区域模式 → 退出；否则进入区域模式
   if(RSTATE.drawing && RSTATE.drawMode==='region') setDrawMode(null);
@@ -794,6 +791,7 @@ $('rclear').onclick=()=>{
   if(!confirm('确定清空所有区域？保存并下发后设备端也会清掉。')) return;
   RSTATE.regions=[];
   rrender(); rlistRender();
+  rdirty();
 };
 $('rsave').onclick=rsave;
 $('rnameinput').addEventListener('keydown',e=>{
@@ -803,6 +801,7 @@ $('rnameinput').addEventListener('keydown',e=>{
     if(r&&v) r.name=v;
     $('rname').classList.remove('on');
     rrender(); rlistRender();
+    if(r&&v) rdirty();
   }
 });
 $('rnameinput').addEventListener('blur',()=>{
@@ -811,6 +810,7 @@ $('rnameinput').addEventListener('blur',()=>{
   if(r&&v) r.name=v;
   $('rname').classList.remove('on');
   rrender(); rlistRender();
+  if(r&&v) rdirty();
 });
 window.addEventListener('resize',()=>{ rrender(); });
 
@@ -853,7 +853,8 @@ async function poll(){
     try{ renderDevices(await (await fetch(api('/api/devices'))).json()); }catch(e){}
     // 绘制区域的人数：只有弹层开着时才需要刷新
     if($('rlist').classList.contains('on')){
-      try{ rload(); }catch(e){}
+      // 有未保存改动时不要重载，否则每 3 秒一次轮询会把用户刚画的框冲掉
+      if(!RSTATE.dirty){ try{ rload(); }catch(e){} }
     }
     try{
       const rp=await (await fetch(api('/api/report'))).json();
@@ -884,8 +885,22 @@ const RCOLORS=['#B4362A','#2E6B48','#9A6B12','#2B5F8C','#6B3F8C'];
 // drawing: 是否处于绘制模式；drawMode: 'region' | 'alarm'
 // alarmZone: 当前警戒区 {x,y,w,h}（从 /api/config 读来）
 let RSTATE={regions:[],drawing:false,drawMode:'region',
-            alarmZone:null,alarmDirty:false,
+            alarmZone:null,alarmDirty:false,dirty:false,
             drag:null,pending:null,stage:null};
+
+// 两个绘制按钮互斥：点哪个就进哪个模式，再点一次退出
+function setDrawMode(mode){
+  // mode: 'region' | 'alarm' | null
+  RSTATE.drawMode = mode || 'region';
+  RSTATE.drawing = !!mode;
+  const btnR=$('rdraw'), btnA=$('rdrawaz');
+  const stage=$('mstage');
+  if(btnR) btnR.classList.toggle('act', mode==='region');
+  if(btnA) btnA.classList.toggle('act', mode==='alarm');
+  if(btnR) btnR.textContent = mode==='region' ? '绘制中（拖拽画框）' : '绘制区域';
+  if(btnA) btnA.textContent = mode==='alarm' ? '画警戒区中（拖拽）' : '绘制警戒区';
+  if(stage) stage.classList.toggle('draw', !!mode);
+}
 
 function rscale(){
   // 返回 {sx, sy} 把显示像素换算回摄像头像素
@@ -992,6 +1007,7 @@ function rlistRender(){
     b.onclick=()=>{
       RSTATE.regions=RSTATE.regions.filter(r=>r.id!==b.dataset.del);
       rrender(); rlistRender();
+      rdirty();
     };
   });
 }
@@ -1065,6 +1081,7 @@ function rup(){
     RSTATE.alarmDirty=true;
     rrender();
     rlistRender();
+    rdirty();
     return;
   }
 
@@ -1078,9 +1095,11 @@ function rup(){
   if(nbox) nbox.classList.add('on');
   if(nin) nin.focus();
   rrender(); rlistRender();
+  rdirty();
 }
 
 async function rsave(){
+  const btn=$('rsave');
   try{
     const patch={regions:RSTATE.regions.map(r=>({
       id:r.id,name:r.name,x:r.x,y:r.y,w:r.w,h:r.h,color:r.color,enabled:r.enabled}))};
@@ -1089,24 +1108,57 @@ async function rsave(){
       patch.alarm_zone={x:RSTATE.alarmZone.x,y:RSTATE.alarmZone.y,
                         w:RSTATE.alarmZone.w,h:RSTATE.alarmZone.h};
     }
+    if(btn){ btn.disabled=true; btn.textContent='下发中…'; }
     const r=await (await fetch(api('/api/config'),{method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify(patch)})).json();
     if(r.ok){
       RSTATE.alarmDirty=false;
+      RSTATE.dirty=false;
       await rload();
       $('rname').classList.remove('on');
-      $('rtools').classList.remove('on');
       $('mstage').classList.remove('draw');
       RSTATE.drawing=false;
+      setDrawMode(null);
+      // 工具条保留，让用户能继续画；状态条说明已下发与生效时间
+      const n=patch.regions.length;
+      rstat('已下发：'+n+' 个区域'+
+        (patch.alarm_zone?' + 警戒区':'')+
+        '，设备 15 秒内生效','ok');
+      setTimeout(()=>{ const el=$('rstat');
+        if(el&&el.classList.contains('ok')) rstat(''); }, 8000);
       poll();
-    }else alert('保存失败');
-  }catch(e){ alert('保存失败：'+e.message); }
+    }else{
+      rstat('保存失败：'+(r.error||'未知错误'),'dirty');
+      alert('保存失败');
+    }
+  }catch(e){
+    rstat('保存失败：'+e.message,'dirty');
+    alert('保存失败：'+e.message);
+  }finally{
+    if(btn){ btn.disabled=false; btn.textContent='保存并下发'; }
+  }
 }
 
 function rtoolsShow(on){
   $('rtools').classList.toggle('on',!!on);
   $('rlist').classList.toggle('on',!!on);
+  if(!on) rstat('');
+}
+
+// 下发状态提示：改动未保存 / 已保存并说明生效时间
+function rstat(msg,kind){
+  const el=$('rstat');
+  if(!el) return;
+  if(!msg){ el.className=''; el.textContent=''; return; }
+  el.className='on'+(kind?' '+kind:'');
+  el.textContent=msg;
+}
+
+// 标记「有未保存的改动」
+function rdirty(){
+  RSTATE.dirty=true;
+  rstat('有未保存的改动，点左下角「保存并下发」下发到设备','dirty');
 }
 
 // ---------- 配置面板 ----------
