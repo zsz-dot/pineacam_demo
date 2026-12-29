@@ -23,6 +23,6 @@
     "w": 520,
     "h": 330
   },
-  "light_mode": "on",
+  "light_mode": "auto",
   "light_duty": 60
 }

@@ -109,6 +109,17 @@ def load_config():
                 cfg.update(user)
     except Exception as exc:
         print("[config] 读取失败，使用默认配置:", exc, flush=True)
+    # 开机时补光灯固定从「自动」模式起步。
+    #
+    # 原因：用户在屏上点过按钮后，light_mode 会变成 on/off 并写回磁盘；
+    # 下次开机如果直接沿用那个值，机器会带着「常亮」或「关闭」启动——
+    # 但需求是每次开机都应是自动模式（白天不亮、暗了自动亮）。
+    # 所以磁盘上记住的 light_mode 只用于本次运行期间的行为，
+    # 开机一律重置为 auto；用户本次运行中点的按钮依然立即生效。
+    saved = cfg.get("light_mode")
+    if saved and saved != "auto":
+        print("[light] 开机重置为自动模式（上次选择: %s）" % saved, flush=True)
+    cfg["light_mode"] = "auto"
     return cfg
 
 
@@ -538,6 +549,9 @@ class AutoLight:
     # 曝光阈值（微秒）：> 45ms 认为光线不足（实测暗光 70ms，开灯后 30ms）
     DARK_EXPOSURE = 45000
 
+    # 开机后这段时间内不做自动判断（秒）：等摄像头 AE 收敛，曝光值才有意义
+    WARMUP_S = 3.0
+
     def __init__(self, mode="auto", duty=60):
         self.mode = mode if mode in self.MODES else self.MODE_AUTO
         self.duty = duty
@@ -545,6 +559,7 @@ class AutoLight:
         self.on = False
         self._check_interval = 3.0       # auto 模式检查周期（秒）
         self._last_check = 0.0
+        self._boot_time = time.time()    # 开机时刻，用于跳过 AE 未收敛的预热期
         self._dark_hits = 0
         self._bright_hits = 0
         try:
@@ -613,10 +628,18 @@ class AutoLight:
 
         用「连续 2 次判断一致才切换」来避免临界点反复抖动。
         cam 传摄像头对象，这里自己读曝光（节流之后才读，避免每帧查询）。
+
+        开机后的前几帧曝光值不可靠（摄像头 AE 还在收敛），所以刚启动时
+        跳过前 WARMUP_S 秒的判定，等曝光稳定了再开始判断——否则开机
+        头一次读到偏大的曝光值就会误判成「暗光」把灯打开，或者反过来
+        在白天误开灯。
         """
         if self.light is None or self.mode != self.MODE_AUTO:
             return
         now = time.time()
+        # 开机预热：曝光还没稳定，这段时间不做判断也不动作
+        if now - self._boot_time < self.WARMUP_S:
+            return
         if now - self._last_check < self._check_interval:
             return
         self._last_check = now
@@ -768,6 +791,8 @@ class OrchardGuard:
         # 开灯后曝光 30ms，帧率回到 34 FPS。
         self.autolight = AutoLight(cfg.get("light_mode", "auto"),
                                    int(cfg.get("light_duty", 60)))
+        # 用户本次运行中是否手动点过补光灯按钮。True 时后台下发的模式不覆盖。
+        self._light_user_set = False
         self.cloud = CloudQA()
         self.voice = VoiceInput(cfg.get("qa_always_listen", True))
 
@@ -1387,7 +1412,10 @@ class OrchardGuard:
         if lx <= x <= lx + lw and ly <= y <= ly + lh:
             mode = self.autolight.cycle_mode()
             self.cfg["light_mode"] = mode
-            save_config_value("light_mode", mode)   # 只写这一个键，重启后保持选择
+            # 记住「用户手动设置过」，后台下发的模式不再覆盖本次运行的选择。
+            # 但开机时 load_config() 仍会重置为 auto（需求：每次开机是自动模式）。
+            self._light_user_set = True
+            save_config_value("light_mode", mode)   # 只写这一个键，重启后仍会从 auto 起步
             self.show_banner("补光灯：%s" % {"auto": "自动（暗光才开）",
                                           "on": "常亮", "off": "关闭"}[mode], 3.0)
             print("[ui] 点击补光灯按钮 -> %s (%d,%d)" % (mode, x, y), flush=True)
@@ -1590,11 +1618,17 @@ class OrchardGuard:
             self.zone = merged.get("zone", self.zone)
             self.count_window_size = int(
                 merged.get("count_window_size", self.count_window_size))
-            # 补光灯模式随配置下发
+            # 补光灯模式随配置下发，但用户手动点过按钮时不覆盖——
+            # 否则每 15 秒一次的后台下发会把用户刚设的「常亮」打回「自动」。
             lm = merged.get("light_mode")
-            if lm in ("auto", "on", "off") and self.autolight.mode != lm:
+            if (not self._light_user_set and lm in ("auto", "on", "off")
+                    and self.autolight.mode != lm):
                 self.autolight.set_mode(lm)
                 print("[light] 后台下发模式: %s" % lm, flush=True)
+            elif self._light_user_set and lm in ("auto", "on", "off") \
+                    and lm != self.autolight.mode:
+                print("[light] 忽略后台下发(%s)：用户已手动设置为 %s"
+                      % (lm, self.autolight.mode), flush=True)
             print("[config] 已热更新后台配置（知识库/分区/告警参数）", flush=True)
         except Exception as exc:
             print("[config] 拉取失败:", type(exc).__name__, exc, flush=True)
