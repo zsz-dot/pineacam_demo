@@ -210,13 +210,18 @@ main{max-width:1280px; margin:0 auto; padding:0 32px 64px}
   padding:0 2px; line-height:1}
 #rlist .rdel:hover{color:#ff9b91}
 #rlist .empty2{color:#9DB0A2; font-size:11.5px; padding:8px 0}
-#rtools{position:fixed; left:26px; bottom:24px; display:none; gap:8px; z-index:11}
+#rtools{position:fixed; left:26px; bottom:24px; display:none; gap:8px; z-index:11;
+  align-items:center; max-width:calc(100vw - 52px); flex-wrap:wrap}
 #rtools.on{display:flex}
 #rtools button{background:rgba(20,30,22,.94); color:#E9EEE2; border:1px solid #ffffff33;
   padding:7px 14px; font-size:12px; cursor:pointer; border-radius:2px}
 #rtools button:hover{border-color:#7ee787; color:#7ee787}
 #rtools button.act{border-color:#7ee787; color:#7ee787}
 #rtools button:disabled{opacity:.5; cursor:default}
+/* 「保存并下发」是这条流程的关键动作，用主色突出，避免用户在弹层里找不到 */
+#rtools #rsave{background:#2E6B48; border-color:#7ee787; color:#E9EEE2; font-weight:600}
+#rtools #rsave:hover{background:#7ee787; color:#1a2b20}
+#rtools #rsave:disabled{background:#2E6B48; opacity:.6}
 /* 下发状态提示条：告诉用户改动是否已保存、什么时候生效 */
 #rstat{position:fixed; left:26px; bottom:66px; display:none; z-index:11;
   background:rgba(20,30,22,.94); color:#E9EEE2; border:1px solid #ffffff33;
@@ -756,7 +761,23 @@ function mcloseAll(){
   if(ba){ ba.classList.remove('act'); ba.textContent='绘制警戒区'; }
 }
 $('mclose').onclick=mcloseAll;
-$('modal').onclick=e=>{ if(e.target.id==='modal') mcloseAll(); };
+// 点遮罩空白处关闭。但不能一按就关：
+// 画框时如果鼠标起点落在图片外的遮罩上，mousedown 会被这里捕获，
+// 弹层当场关掉、工具条跟着消失，用户就看到「画完没有保存按钮」。
+// 改成「在遮罩上按下 + 在遮罩上松开」才算点击（拖拽不关），
+// 并且按下时先记下位置，位移小于 8px 才当点击。
+let _modalDown = null;
+$('modal').addEventListener('mousedown', e=>{
+  if(e.target.id==='modal'){ _modalDown={x:e.clientX,y:e.clientY}; }
+  else { _modalDown=null; }
+});
+$('modal').addEventListener('mouseup', e=>{
+  if(!_modalDown) return;
+  const dx=Math.abs(e.clientX-_modalDown.x), dy=Math.abs(e.clientY-_modalDown.y);
+  _modalDown=null;
+  // 位移很小 = 点击遮罩空白处 → 关闭；位移大 = 在拖拽，不关
+  if(dx<8 && dy<8 && e.target.id==='modal') mcloseAll();
+});
 
 // 打开大图时载入区域，并在图片加载完成后重绘（画布尺寸依赖图片显示尺寸）
 // 图片加载后重绘画布（画布尺寸依赖图片显示尺寸）。
@@ -772,8 +793,14 @@ $('mimg').onerror=()=>{ rrenderSoon(); };
 // ---- 绘制交互 ----
 // 画布默认 pointer-events:none（不挡图片的点击，比如放大查看）；
 // 进入绘制模式后 #mstage.draw 才让它接管鼠标事件。
-$('rcanvas').addEventListener('mousedown',rdown);
+//
+// mousedown 绑在 #mstage 上而不是 #rcanvas：
+// 用户常常从图片边缘往外拖，起点可能落在图片外的遮罩上。
+// 绑在 canvas 上时起点不在画布内就完全收不到事件，画不出框。
+// 这里绑 stage（图片+画布的容器），坐标再换算到画布。
+$('mstage').addEventListener('mousedown',rdown);
 $('rcanvas').addEventListener('mousemove',rmove);
+$('mstage').addEventListener('mousemove',rmove);
 window.addEventListener('mouseup',rup);
 $('rcanvas').addEventListener('click',rpick);
 
@@ -1049,11 +1076,17 @@ function rpick(e){
 
 function rdown(e){
   if(!RSTATE.drawing) return;
+  // 已经在拖拽中就不重复起手（比如从画布外按下后滑进来）
+  if(RSTATE.drag) return;
   e.preventDefault();
   const cv=$('rcanvas');
   const rect=cv.getBoundingClientRect();
-  RSTATE.drag={x0:e.clientX-rect.left, y0:e.clientY-rect.top,
-               x1:e.clientX-rect.left, y1:e.clientY-rect.top};
+  if(!rect.width || !rect.height) return;   // 图片还没加载完
+  // 坐标夹在画布范围内：允许从图片外起手，但框不会超出图片
+  const cl=v=>Math.max(0,Math.min(v, rect.width));
+  const ct=v=>Math.max(0,Math.min(v, rect.height));
+  const x=cl(e.clientX-rect.left), y=ct(e.clientY-rect.top);
+  RSTATE.drag={x0:x, y0:y, x1:x, y1:y};
   rrender();
 }
 
@@ -1061,8 +1094,11 @@ function rmove(e){
   if(!RSTATE.drag) return;
   const cv=$('rcanvas');
   const rect=cv.getBoundingClientRect();
-  RSTATE.drag.x1=e.clientX-rect.left;
-  RSTATE.drag.y1=e.clientY-rect.top;
+  if(!rect.width || !rect.height) return;
+  const cl=v=>Math.max(0,Math.min(v, rect.width));
+  const ct=v=>Math.max(0,Math.min(v, rect.height));
+  RSTATE.drag.x1=cl(e.clientX-rect.left);
+  RSTATE.drag.y1=ct(e.clientY-rect.top);
   rrender();
 }
 
@@ -1158,7 +1194,17 @@ function rstat(msg,kind){
 // 标记「有未保存的改动」
 function rdirty(){
   RSTATE.dirty=true;
-  rstat('有未保存的改动，点左下角「保存并下发」下发到设备','dirty');
+  rstat('有未保存的改动 —— 点左下角绿色的「保存并下发」，设备 15 秒内生效','dirty');
+  // 让保存按钮闪一下，用户不用找就知道该点哪儿
+  const btn=$('rsave');
+  if(btn && !btn.disabled){
+    btn.style.transition='none';
+    btn.style.boxShadow='0 0 0 3px #7ee787';
+    setTimeout(()=>{
+      btn.style.transition='box-shadow .6s';
+      btn.style.boxShadow='0 0 0 0 rgba(126,231,135,0)';
+    }, 60);
+  }
 }
 
 // ---------- 配置面板 ----------
