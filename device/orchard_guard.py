@@ -74,7 +74,8 @@ DEFAULT_CONFIG = {
     "question_listen_ms": 6000,
     "wake_interval_s": 2.5,           # (已弃用) 旧版轮询间隔
     "wake_max_speech_ms": 2600,       # VAD 最长一句时长（唤醒词用）
-    "light_mode": "auto",             # auto=暗光自动开 | on=常亮 | off=关闭
+    "light_mode": "off",              # auto=暗光自动开 | on=常亮 | off=关闭
+                                      # 默认关闭：开机不自动开灯（load_config 也会强制重置为 off）
     "light_duty": 60,                 # 补光灯亮度百分比
     # 绘制区域：后台看抓拍图手绘的矩形（摄像头像素 640x480 坐标系）
     # 每项 {id, name, x, y, w, h, color, enabled}，区域内有人的时候框会高亮
@@ -831,7 +832,7 @@ class OrchardGuard:
         _disable_ai_isp()          # 尽早关闭，ASR 依赖这个设置
         # 补光灯：暗光下摄像头曝光被拉长到 70ms，帧率会掉到 10 FPS。
         # 开灯后曝光 30ms，帧率回到 34 FPS。
-        self.autolight = AutoLight(cfg.get("light_mode", "auto"),
+        self.autolight = AutoLight(cfg.get("light_mode", "off"),
                                    int(cfg.get("light_duty", 60)))
         # 用户本次运行中是否手动点过补光灯按钮。True 时后台下发的模式不覆盖。
         self._light_user_set = False
