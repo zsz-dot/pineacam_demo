@@ -18,10 +18,10 @@
   },
   "person_conf": 0.45,
   "alarm_zone": {
-    "x": 0,
-    "y": 0,
-    "w": 520,
-    "h": 330
+    "x": 379,
+    "y": 203,
+    "w": 246,
+    "h": 243
   },
   "light_mode": "auto",
   "light_duty": 60,

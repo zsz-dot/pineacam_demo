@@ -209,6 +209,11 @@ main{max-width:1280px; margin:0 auto; padding:0 32px 64px}
 #rlist .rdel{background:none; border:0; color:#E08A82; cursor:pointer; font-size:13px;
   padding:0 2px; line-height:1}
 #rlist .rdel:hover{color:#ff9b91}
+/* 「设为警戒区」：把统计区域转成警戒区 */
+#rlist .rasz{background:none; border:1px solid rgba(224,85,74,.5); color:#ffb3aa;
+  cursor:pointer; font-size:11px; padding:1px 6px; border-radius:2px; line-height:1.4;
+  white-space:nowrap}
+#rlist .rasz:hover{border-color:#E0554A; color:#E0554A; background:rgba(180,54,42,.18)}
 #rlist .empty2{color:#9DB0A2; font-size:11.5px; padding:8px 0}
 #rtools{position:fixed; left:26px; bottom:24px; display:none; gap:8px; z-index:11;
   align-items:center; max-width:calc(100vw - 52px); flex-wrap:wrap}
@@ -218,6 +223,13 @@ main{max-width:1280px; margin:0 auto; padding:0 32px 64px}
 #rtools button:hover{border-color:#7ee787; color:#7ee787}
 #rtools button.act{border-color:#7ee787; color:#7ee787}
 #rtools button:disabled{opacity:.5; cursor:default}
+/* 警戒区按钮用红色，和统计区域按钮区分开。
+   用户经常把两者搞混：把「统计区域」当成警戒区画，
+   结果旧的大警戒区还在生效，人在区域外也照样报警。 */
+#rtools #rdrawaz{border-color:rgba(224,85,74,.55); color:#ffb3aa}
+#rtools #rdrawaz:hover{border-color:#E0554A; color:#E0554A}
+#rtools #rdrawaz.act{border-color:#E0554A; color:#E0554A;
+  background:rgba(180,54,42,.22)}
 /* 「保存并下发」是这条流程的关键动作，用主色突出，避免用户在弹层里找不到 */
 #rtools #rsave{background:#2E6B48; border-color:#7ee787; color:#E9EEE2; font-weight:600}
 #rtools #rsave:hover{background:#7ee787; color:#1a2b20}
@@ -356,14 +368,16 @@ main{max-width:1280px; margin:0 auto; padding:0 32px 64px}
 </div>
 
 <div id="rlist">
-  <h4>绘制区域</h4>
-  <p class="rn">在抓拍图上拖拽画出区域，保存后设备会把区域内的人数显示在屏幕上。警戒区只有一个，点「绘制警戒区」后拖拽可重新划定。</p>
+  <h4>区域设置</h4>
+  <p class="rn"><b style="color:#E0554A">⚠ 警戒区</b>（红色框）：人进入就报警，<b>只有一个</b>。<br>
+     <b>统计区域</b>（彩色框）：只显示区域内人数，<b>可以有多个</b>，不报警。<br>
+     画错了可以在列表里点「设为警戒区」把统计区域转成警戒区。</p>
   <div id="ritems"></div>
 </div>
 
 <div id="rtools">
-  <button id="rdraw">绘制区域</button>
-  <button id="rdrawaz">绘制警戒区</button>
+  <button id="rdraw">统计区域（多个）</button>
+  <button id="rdrawaz">⚠ 警戒区（只有1个）</button>
   <button id="rclear">清空</button>
   <button id="rsave">保存并下发</button>
 </div>
@@ -757,8 +771,8 @@ function mcloseAll(){
   // 两个绘制按钮的状态一起复位，否则下次打开还显示「绘制中」
   RSTATE.drawMode='region';
   const br=$('rdraw'), ba=$('rdrawaz');
-  if(br){ br.classList.remove('act'); br.textContent='绘制区域'; }
-  if(ba){ ba.classList.remove('act'); ba.textContent='绘制警戒区'; }
+  if(br){ br.classList.remove('act'); br.textContent='统计区域（多个）'; }
+  if(ba){ ba.classList.remove('act'); ba.textContent='⚠ 警戒区（只有1个）'; }
 }
 $('mclose').onclick=mcloseAll;
 // 点遮罩空白处关闭。但不能一按就关：
@@ -924,9 +938,15 @@ function setDrawMode(mode){
   const stage=$('mstage');
   if(btnR) btnR.classList.toggle('act', mode==='region');
   if(btnA) btnA.classList.toggle('act', mode==='alarm');
-  if(btnR) btnR.textContent = mode==='region' ? '绘制中（拖拽画框）' : '绘制区域';
-  if(btnA) btnA.textContent = mode==='alarm' ? '画警戒区中（拖拽）' : '绘制警戒区';
+  // 按钮文案写清区别：警戒区只有一个、区域可以多个
+  if(btnR) btnR.textContent = mode==='region' ? '画统计区域中（拖拽）' : '统计区域（多个）';
+  if(btnA) btnA.textContent = mode==='alarm' ? '画警戒区中（拖拽）' : '⚠ 警戒区（只有1个）';
   if(stage) stage.classList.toggle('draw', !!mode);
+  if(mode==='alarm'){
+    rstat('警戒区只有 1 个：拖拽画框会替换现有的警戒区，画完点「保存并下发」','dirty');
+  }else if(mode==='region'){
+    rstat('统计区域可以有多个：用来显示区域内人数，不会触发报警','dirty');
+  }
 }
 
 function rscale(){
@@ -950,22 +970,29 @@ function rrender(){
   cv.style.height=h+'px';
   const ctx=cv.getContext('2d');
   ctx.clearRect(0,0,w,h);
-  // 警戒区：灰色虚线框 + 「警戒区」标签（和统计区域区分开）
+  // 警戒区：红色虚线框 + 「⚠ 警戒区」标签。
+  // 用红色是刻意的——设备端检测框在区内是红色、 区外是绿色，
+  // 警戒区必须一眼能和「统计区域」分开：
+  // 之前两者都是黄/彩色系，用户经常把统计区域当成警戒区，
+  // 结果旧的大警戒区还在生效，人在区域外也照样报警。
   if(RSTATE.alarmZone && RSTATE.alarmZone.w>0 && RSTATE.alarmZone.h>0){
     const az=RSTATE.alarmZone, s=rscale();
     const ax=az.x/s.sx, ay=az.y/s.sy, aw=az.w/s.sx, ah=az.h/s.sy;
+    // 警戒区画半透明红底，一眼看出「这一块要报警」
+    ctx.fillStyle='rgba(180,54,42,.13)';
+    ctx.fillRect(ax,ay,aw,ah);
     ctx.setLineDash([7,5]);
-    ctx.strokeStyle='#ffcf4d';
-    ctx.lineWidth=2;
+    ctx.strokeStyle='#E0554A';
+    ctx.lineWidth=2.5;
     ctx.strokeRect(ax,ay,aw,ah);
     ctx.setLineDash([]);
-    ctx.font='12px -apple-system,"PingFang SC",sans-serif';
-    const lbl='警戒区';
-    const lw=ctx.measureText(lbl).width+8;
-    ctx.fillStyle='rgba(20,30,22,.8)';
-    ctx.fillRect(ax,ay,lw,17);
-    ctx.fillStyle='#ffcf4d';
-    ctx.fillText(lbl,ax+4,ay+12);
+    ctx.font='bold 12px -apple-system,"PingFang SC",sans-serif';
+    const lbl='⚠ 警戒区（越界报警）';
+    const lw=ctx.measureText(lbl).width+10;
+    ctx.fillStyle='rgba(180,54,42,.92)';
+    ctx.fillRect(ax,ay,lw,18);
+    ctx.fillStyle='#fff';
+    ctx.fillText(lbl,ax+5,ay+13);
   }
   // 已保存的区域
   RSTATE.regions.forEach(r=>{
@@ -1012,13 +1039,13 @@ function rlistRender(){
   if(RSTATE.alarmZone && RSTATE.alarmZone.w>0){
     const az=RSTATE.alarmZone;
     html+='<div class="ritem" style="border-bottom:1px solid #ffffff17">'+
-      '<span class="rswatch" style="background:#ffcf4d"></span>'+
-      '<span class="rname">警戒区<small style="color:#8b9a90"> '+az.x+','+az.y+' '+az.w+'×'+az.h+'</small></span>'+
+      '<span class="rswatch" style="background:#E0554A"></span>'+
+      '<span class="rname">⚠ 警戒区<small style="color:#8b9a90"> '+az.x+','+az.y+' '+az.w+'×'+az.h+'</small></span>'+
       '<span class="rcnt">'+(RSTATE.alarmDirty?'待保存':'')+'</span>'+
       '</div>';
   }
   if(!RSTATE.regions.length){
-    html+='<div class="empty2">还没有区域。点「绘制区域」后拖拽。</div>';
+    html+='<div class="empty2">还没有区域。点「统计区域」后拖拽。</div>';
     host.innerHTML=html;
     return;
   }
@@ -1027,9 +1054,25 @@ function rlistRender(){
       '<span class="rswatch" style="background:'+(r.color||'#fff')+'"></span>'+
       '<span class="rname">'+esc(r.name||r.id)+'</span>'+
       '<span class="rcnt">'+(r.count||0)+' 人</span>'+
+      '<button class="rasz" data-az="'+esc(r.id)+'" title="把这个区域设为警戒区（越界报警）">设为警戒区</button>'+
       '<button class="rdel" data-del="'+esc(r.id)+'" title="删除">×</button>'+
     '</div>').join('');
   host.innerHTML=html;
+  // 「设为警戒区」：区域改当警戒区用，并从统计区域里移除。
+  // 用户常把两者搞混 —— 画了一个框以为设了警戒区，
+  // 结果旧的大警戒区还在生效，人在区域外也照样报警。
+  host.querySelectorAll('[data-az]').forEach(b=>{
+    b.onclick=()=>{
+      const r=RSTATE.regions.find(x=>x.id===b.dataset.az);
+      if(!r) return;
+      RSTATE.alarmZone={x:r.x,y:r.y,w:r.w,h:r.h};
+      RSTATE.alarmDirty=true;
+      RSTATE.regions=RSTATE.regions.filter(x=>x.id!==r.id);
+      rrender(); rlistRender();
+      rdirty();
+      rstat('已把「'+esc(r.name||r.id)+'」设为警戒区，点「保存并下发」生效','dirty');
+    };
+  });
   host.querySelectorAll('[data-del]').forEach(b=>{
     b.onclick=()=>{
       RSTATE.regions=RSTATE.regions.filter(r=>r.id!==b.dataset.del);

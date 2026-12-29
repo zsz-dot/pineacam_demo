@@ -1124,12 +1124,17 @@ class OrchardGuard:
         return counts
 
     def draw_overlay(self, img, objs):
-        """画警戒区与检测框。警戒区用角标样式，避免大黄框挡住画面。"""
+        """画警戒区与检测框。警戒区用红色角标，避免大框挡住画面。
+
+        警戒区用红色是刻意的：检测框在区内是红色、区外是绿色，
+        警戒区必须和「统计区域」的彩色框一眼分得开。
+        之前两者都是黄/彩色系，界面上容易把统计区域当成警戒区。
+        """
         z = self.cfg.get("alarm_zone") or {}
         if z:
             x, y, w, h = z["x"], z["y"], z["w"], z["h"]
             corner = 34
-            color = image.COLOR_YELLOW
+            color = image.COLOR_RED
             # 四角折线，比整圈实线更清爽
             for cx, cy, dx, dy in ((x, y, 1, 1), (x + w, y, -1, 1),
                                    (x, y + h, 1, -1), (x + w, y + h, -1, -1)):
