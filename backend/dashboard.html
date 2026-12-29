@@ -344,12 +344,13 @@ main{max-width:1280px; margin:0 auto; padding:0 32px 64px}
 
 <div id="rlist">
   <h4>绘制区域</h4>
-  <p class="rn">在抓拍图上拖拽画出区域，保存后设备会把区域内的人数显示在屏幕上。</p>
+  <p class="rn">在抓拍图上拖拽画出区域，保存后设备会把区域内的人数显示在屏幕上。警戒区只有一个，点「绘制警戒区」后拖拽可重新划定。</p>
   <div id="ritems"></div>
 </div>
 
 <div id="rtools">
   <button id="rdraw">绘制区域</button>
+  <button id="rdrawaz">绘制警戒区</button>
   <button id="rclear">清空</button>
   <button id="rsave">保存并下发</button>
 </div>
@@ -649,6 +650,11 @@ function mcloseAll(){
   $('mstage').classList.remove('draw');
   RSTATE.drawing=false;
   RSTATE.drag=null;
+  // 两个绘制按钮的状态一起复位，否则下次打开还显示「绘制中」
+  RSTATE.drawMode='region';
+  const br=$('rdraw'), ba=$('rdrawaz');
+  if(br){ br.classList.remove('act'); br.textContent='绘制区域'; }
+  if(ba){ ba.classList.remove('act'); ba.textContent='绘制警戒区'; }
 }
 $('mclose').onclick=mcloseAll;
 $('modal').onclick=e=>{ if(e.target.id==='modal') mcloseAll(); };
@@ -665,11 +671,27 @@ $('rcanvas').addEventListener('mousemove',rmove);
 window.addEventListener('mouseup',rup);
 $('rcanvas').addEventListener('click',rpick);
 
+// 两个绘制按钮互斥：点哪个就进哪个模式，再点一次退出
+function setDrawMode(mode){
+  // mode: 'region' | 'alarm' | null
+  RSTATE.drawMode = mode || 'region';
+  RSTATE.drawing = !!mode;
+  const btnR=$('rdraw'), btnA=$('rdrawaz');
+  const stage=$('mstage');
+  if(btnR) btnR.classList.toggle('act', mode==='region');
+  if(btnA) btnA.classList.toggle('act', mode==='alarm');
+  if(btnR) btnR.textContent = mode==='region' ? '绘制中（拖拽画框）' : '绘制区域';
+  if(btnA) btnA.textContent = mode==='alarm' ? '画警戒区中（拖拽）' : '绘制警戒区';
+  if(stage) stage.classList.toggle('draw', !!mode);
+}
 $('rdraw').onclick=()=>{
-  RSTATE.drawing=!RSTATE.drawing;
-  $('rdraw').classList.toggle('act',RSTATE.drawing);
-  $('rdraw').textContent=RSTATE.drawing?'绘制中（拖拽画框）':'绘制区域';
-  $('mstage').classList.toggle('draw',RSTATE.drawing);
+  // 已在区域模式 → 退出；否则进入区域模式
+  if(RSTATE.drawing && RSTATE.drawMode==='region') setDrawMode(null);
+  else setDrawMode('region');
+};
+$('rdrawaz').onclick=()=>{
+  if(RSTATE.drawing && RSTATE.drawMode==='alarm') setDrawMode(null);
+  else setDrawMode('alarm');
 };
 $('rclear').onclick=()=>{
   if(!RSTATE.regions.length) return;
@@ -755,7 +777,11 @@ async function poll(){
 // 坐标系：摄像头像素 640x480。抓拍图的实际像素尺寸未必是 640x480，
 // 所以这里按显示尺寸做一次换算，存的是原始像素坐标。
 const RCOLORS=['#B4362A','#2E6B48','#9A6B12','#2B5F8C','#6B3F8C'];
-let RSTATE={regions:[],drawing:false,drag:null,pending:null,stage:null};
+// drawing: 是否处于绘制模式；drawMode: 'region' | 'alarm'
+// alarmZone: 当前警戒区 {x,y,w,h}（从 /api/config 读来）
+let RSTATE={regions:[],drawing:false,drawMode:'region',
+            alarmZone:null,alarmDirty:false,
+            drag:null,pending:null,stage:null};
 
 function rscale(){
   // 返回 {sx, sy} 把显示像素换算回摄像头像素
@@ -778,6 +804,23 @@ function rrender(){
   cv.style.height=h+'px';
   const ctx=cv.getContext('2d');
   ctx.clearRect(0,0,w,h);
+  // 警戒区：灰色虚线框 + 「警戒区」标签（和统计区域区分开）
+  if(RSTATE.alarmZone && RSTATE.alarmZone.w>0 && RSTATE.alarmZone.h>0){
+    const az=RSTATE.alarmZone, s=rscale();
+    const ax=az.x/s.sx, ay=az.y/s.sy, aw=az.w/s.sx, ah=az.h/s.sy;
+    ctx.setLineDash([7,5]);
+    ctx.strokeStyle='#ffcf4d';
+    ctx.lineWidth=2;
+    ctx.strokeRect(ax,ay,aw,ah);
+    ctx.setLineDash([]);
+    ctx.font='12px -apple-system,"PingFang SC",sans-serif';
+    const lbl='警戒区';
+    const lw=ctx.measureText(lbl).width+8;
+    ctx.fillStyle='rgba(20,30,22,.8)';
+    ctx.fillRect(ax,ay,lw,17);
+    ctx.fillStyle='#ffcf4d';
+    ctx.fillText(lbl,ax+4,ay+12);
+  }
   // 已保存的区域
   RSTATE.regions.forEach(r=>{
     const s=rscale();
@@ -818,17 +861,29 @@ function rrender(){
 function rlistRender(){
   const host=$('ritems');
   if(!host) return;
+  let html='';
+  // 警戒区单列一行（只有一个）
+  if(RSTATE.alarmZone && RSTATE.alarmZone.w>0){
+    const az=RSTATE.alarmZone;
+    html+='<div class="ritem" style="border-bottom:1px solid #ffffff17">'+
+      '<span class="rswatch" style="background:#ffcf4d"></span>'+
+      '<span class="rname">警戒区<small style="color:#8b9a90"> '+az.x+','+az.y+' '+az.w+'×'+az.h+'</small></span>'+
+      '<span class="rcnt">'+(RSTATE.alarmDirty?'待保存':'')+'</span>'+
+      '</div>';
+  }
   if(!RSTATE.regions.length){
-    host.innerHTML='<div class="empty2">还没有区域。点左下角「绘制区域」，然后在图上拖拽。</div>';
+    html+='<div class="empty2">还没有区域。点「绘制区域」后拖拽。</div>';
+    host.innerHTML=html;
     return;
   }
-  host.innerHTML=RSTATE.regions.map((r,i)=>
+  html+=RSTATE.regions.map((r,i)=>
     '<div class="ritem">'+
       '<span class="rswatch" style="background:'+(r.color||'#fff')+'"></span>'+
       '<span class="rname">'+esc(r.name||r.id)+'</span>'+
       '<span class="rcnt">'+(r.count||0)+' 人</span>'+
       '<button class="rdel" data-del="'+esc(r.id)+'" title="删除">×</button>'+
     '</div>').join('');
+  host.innerHTML=html;
   host.querySelectorAll('[data-del]').forEach(b=>{
     b.onclick=()=>{
       RSTATE.regions=RSTATE.regions.filter(r=>r.id!==b.dataset.del);
@@ -841,6 +896,12 @@ async function rload(){
   try{
     const d=await (await fetch(api('/api/regions'))).json();
     RSTATE.regions=(d.regions||[]).map(r=>Object.assign({},r));
+    // 警戒区从配置里读（/api/regions 只返回统计区域）
+    try{
+      const c=await (await fetch(api('/api/config'))).json();
+      const az=(c.config||{}).alarm_zone;
+      if(az && az.w>0 && az.h>0) RSTATE.alarmZone={x:az.x|0,y:az.y|0,w:az.w|0,h:az.h|0};
+    }catch(e){}
     rrender(); rlistRender();
   }catch(e){ /* 保持上一屏 */ }
 }
@@ -893,6 +954,16 @@ function rup(){
   const x=Math.round(Math.min(x0,x1)*s.sx), y=Math.round(Math.min(y0,y1)*s.sy);
   const w=Math.round(Math.abs(x1-x0)*s.sx), h=Math.round(Math.abs(y1-y0)*s.sy);
   if(w<8||h<8){ rrender(); return; }        // 太小当作误点击
+
+  // 绘制警戒区：只有一个，覆盖旧的；不需要命名，直接生效
+  if(RSTATE.drawMode==='alarm'){
+    RSTATE.alarmZone={x:x,y:y,w:w,h:h};
+    RSTATE.alarmDirty=true;
+    rrender();
+    rlistRender();
+    return;
+  }
+
   const id='r'+(Date.now().toString(36));
   const color=RCOLORS[RSTATE.regions.length%RCOLORS.length];
   RSTATE.regions.push({id:id,name:'区域'+(RSTATE.regions.length+1),
@@ -907,12 +978,18 @@ function rup(){
 
 async function rsave(){
   try{
+    const patch={regions:RSTATE.regions.map(r=>({
+      id:r.id,name:r.name,x:r.x,y:r.y,w:r.w,h:r.h,color:r.color,enabled:r.enabled}))};
+    // 警戒区：只在本次画过时才提交，避免把原有数值覆盖成空
+    if(RSTATE.alarmDirty && RSTATE.alarmZone){
+      patch.alarm_zone={x:RSTATE.alarmZone.x,y:RSTATE.alarmZone.y,
+                        w:RSTATE.alarmZone.w,h:RSTATE.alarmZone.h};
+    }
     const r=await (await fetch(api('/api/config'),{method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({regions:RSTATE.regions.map(r=>({
-        id:r.id,name:r.name,x:r.x,y:r.y,w:r.w,h:r.h,color:r.color,enabled:r.enabled}))})
-    })).json();
+      body:JSON.stringify(patch)})).json();
     if(r.ok){
+      RSTATE.alarmDirty=false;
       await rload();
       $('rname').classList.remove('on');
       $('rtools').classList.remove('on');
