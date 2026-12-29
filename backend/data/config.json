@@ -24,5 +24,6 @@
     "h": 330
   },
   "light_mode": "auto",
-  "light_duty": 60
+  "light_duty": 60,
+  "regions": []
 }

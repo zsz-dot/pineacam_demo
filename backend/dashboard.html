@@ -180,6 +180,49 @@ main{max-width:1280px; margin:0 auto; padding:0 32px 64px}
 .modal-bar{position:fixed; top:20px; right:26px; color:#E9EEE2; font-size:12px; cursor:pointer;
   background:none; border:1px solid #ffffff44; padding:4px 12px; border-radius:2px}
 
+/* ---------- 绘制区域 ---------- */
+/* #mstage 用 inline-block 包住图片和画布。
+   关键：画布不能参与父容器撑宽，否则「canvas 宽 100%」和「父容器由 canvas 撑开」
+   会互相依赖，canvas 的固有尺寸(300x150)就会赢，坐标全错。
+   所以画布用 position:absolute + inset:0，尺寸完全由图片决定，
+   父容器宽度由图片决定。 */
+#mstage{position:relative; display:inline-block; line-height:0}
+#mstage.draw #mimg{cursor:crosshair}
+#mstage.pick #mimg{cursor:pointer}
+#rcanvas{position:absolute; left:0; top:0; pointer-events:none}
+#mstage.draw #rcanvas{pointer-events:auto; cursor:crosshair}
+#rlist{
+  position:fixed; top:20px; left:26px; width:236px; max-height:80vh; overflow:auto;
+  background:rgba(20,30,22,.94); color:#E9EEE2; border:1px solid #ffffff2e;
+  padding:14px 15px 15px; font-size:12px; display:none; border-radius:3px;
+  box-shadow:0 16px 44px rgba(0,0,0,.42);
+}
+#rlist.on{display:block}
+#rlist h4{font-family:var(--serif); font-size:13px; letter-spacing:1px; font-weight:600;
+  margin:0 0 3px}
+#rlist .rn{font-size:11px; color:#9DB0A2; line-height:1.65; margin:0 0 11px}
+#rlist .ritem{display:flex; align-items:center; gap:8px; padding:6px 0;
+  border-top:1px solid #ffffff17}
+#rlist .rswatch{width:11px; height:11px; flex:none; border-radius:2px}
+#rlist .rname{flex:1; overflow-wrap:anywhere}
+#rlist .rcnt{font-family:var(--serif); font-size:13px; color:#7ee787; min-width:34px; text-align:right}
+#rlist .rdel{background:none; border:0; color:#E08A82; cursor:pointer; font-size:13px;
+  padding:0 2px; line-height:1}
+#rlist .rdel:hover{color:#ff9b91}
+#rlist .empty2{color:#9DB0A2; font-size:11.5px; padding:8px 0}
+#rtools{position:fixed; left:26px; bottom:24px; display:none; gap:8px; z-index:11}
+#rtools.on{display:flex}
+#rtools button{background:rgba(20,30,22,.94); color:#E9EEE2; border:1px solid #ffffff33;
+  padding:7px 14px; font-size:12px; cursor:pointer; border-radius:2px}
+#rtools button:hover{border-color:#7ee787; color:#7ee787}
+#rtools button.act{border-color:#7ee787; color:#7ee787}
+#rname{position:fixed; top:20px; left:50%; transform:translateX(-50%); display:none; z-index:11;
+  background:rgba(20,30,22,.94); border:1px solid #ffffff33; padding:6px 12px; border-radius:2px}
+#rname.on{display:block}
+#rname input{background:transparent; border:0; color:#E9EEE2; font:13px var(--sans);
+  outline:none; width:150px; text-align:center}
+#rname label{color:#9DB0A2; font-size:11px; margin-right:8px}
+
 .sheet{position:fixed; inset:0; background:rgba(20,30,22,.5); display:none;
   align-items:center; justify-content:flex-end; z-index:10}
 .sheet.on{display:flex}
@@ -294,7 +337,24 @@ main{max-width:1280px; margin:0 auto; padding:0 32px 64px}
   </div>
 </main>
 
-<div id="modal"><button class="modal-bar" id="mclose">关闭</button><img id="mimg" alt="事件抓拍"></div>
+<div id="modal">
+  <button class="modal-bar" id="mclose">关闭</button>
+  <div id="mstage"><img id="mimg" alt="事件抓拍"><canvas id="rcanvas"></canvas></div>
+</div>
+
+<div id="rlist">
+  <h4>绘制区域</h4>
+  <p class="rn">在抓拍图上拖拽画出区域，保存后设备会把区域内的人数显示在屏幕上。</p>
+  <div id="ritems"></div>
+</div>
+
+<div id="rtools">
+  <button id="rdraw">绘制区域</button>
+  <button id="rclear">清空</button>
+  <button id="rsave">保存并下发</button>
+</div>
+
+<div id="rname"><label>区域名</label><input id="rnameinput" placeholder="例如：草莓A区" maxlength="24"></div>
 
 <div id="cfg" class="sheet">
   <div class="sheet-in">
@@ -550,7 +610,12 @@ function renderEvents(ev,total){
       '</div></div>';
   }).join('');
   host.querySelectorAll('.thumb img').forEach(i=>{
-    i.onclick=()=>{ $('mimg').src=i.src; $('modal').classList.add('on'); };
+    i.onclick=()=>{
+      $('mimg').src=i.src;
+      $('modal').classList.add('on');
+      rtoolsShow(true);        // 打开绘制工具
+      rload();                // 载入已有区域
+    };
   });
   host.querySelectorAll('.strip').forEach(box=>{
     const imgs=[...box.querySelectorAll('img')];
@@ -563,6 +628,8 @@ function renderEvents(ev,total){
           if(imgs[i]) imgs[i].classList.add('on');
           $('mimg').src=imgs[i].src;
           $('modal').classList.add('on');
+          rtoolsShow(true);
+          rload();
           i=(i+1)%imgs.length;
         };
         step();
@@ -573,10 +640,64 @@ function renderEvents(ev,total){
 }
 
 function stopStrip(){ clearInterval(_stripTimer); _stripTimer=null; }
-$('mclose').onclick=()=>{ stopStrip(); $('modal').classList.remove('on'); };
-$('modal').onclick=e=>{ if(e.target.id==='modal'){ stopStrip(); $('modal').classList.remove('on'); } };
+
+function mcloseAll(){
+  stopStrip();
+  $('modal').classList.remove('on');
+  rtoolsShow(false);
+  $('rname').classList.remove('on');
+  $('mstage').classList.remove('draw');
+  RSTATE.drawing=false;
+  RSTATE.drag=null;
+}
+$('mclose').onclick=mcloseAll;
+$('modal').onclick=e=>{ if(e.target.id==='modal') mcloseAll(); };
+
+// 打开大图时载入区域，并在图片加载完成后重绘（画布尺寸依赖图片显示尺寸）
+$('mimg').onload=()=>{ rrender(); };
+$('mimg').onerror=()=>{ rrender(); };
+
+// ---- 绘制交互 ----
+// 画布默认 pointer-events:none（不挡图片的点击，比如放大查看）；
+// 进入绘制模式后 #mstage.draw 才让它接管鼠标事件。
+$('rcanvas').addEventListener('mousedown',rdown);
+$('rcanvas').addEventListener('mousemove',rmove);
+window.addEventListener('mouseup',rup);
+$('rcanvas').addEventListener('click',rpick);
+
+$('rdraw').onclick=()=>{
+  RSTATE.drawing=!RSTATE.drawing;
+  $('rdraw').classList.toggle('act',RSTATE.drawing);
+  $('rdraw').textContent=RSTATE.drawing?'绘制中（拖拽画框）':'绘制区域';
+  $('mstage').classList.toggle('draw',RSTATE.drawing);
+};
+$('rclear').onclick=()=>{
+  if(!RSTATE.regions.length) return;
+  if(!confirm('确定清空所有区域？保存并下发后设备端也会清掉。')) return;
+  RSTATE.regions=[];
+  rrender(); rlistRender();
+};
+$('rsave').onclick=rsave;
+$('rnameinput').addEventListener('keydown',e=>{
+  if(e.key==='Enter'){
+    const v=$('rnameinput').value.trim();
+    const r=RSTATE.regions.find(x=>x.id===RSTATE.pending);
+    if(r&&v) r.name=v;
+    $('rname').classList.remove('on');
+    rrender(); rlistRender();
+  }
+});
+$('rnameinput').addEventListener('blur',()=>{
+  const v=$('rnameinput').value.trim();
+  const r=RSTATE.regions.find(x=>x.id===RSTATE.pending);
+  if(r&&v) r.name=v;
+  $('rname').classList.remove('on');
+  rrender(); rlistRender();
+});
+window.addEventListener('resize',()=>{ rrender(); });
+
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'){ stopStrip(); $('modal').classList.remove('on'); $('cfg').classList.remove('on'); }
+  if(e.key==='Escape'){ mcloseAll(); $('cfg').classList.remove('on'); }
 });
 
 // ---------- 主轮询 ----------
@@ -604,6 +725,10 @@ async function poll(){
     try{ renderHeat(await (await fetch(api('/api/heat'))).json()); }catch(e){}
     try{ renderRoute(await (await fetch(api('/api/route'))).json()); }catch(e){}
     try{ renderDevices(await (await fetch(api('/api/devices'))).json()); }catch(e){}
+    // 绘制区域的人数：只有弹层开着时才需要刷新
+    if($('rlist').classList.contains('on')){
+      try{ rload(); }catch(e){}
+    }
     try{
       const rp=await (await fetch(api('/api/report'))).json();
       if(rp&&rp.visits!=null){
@@ -621,6 +746,186 @@ async function poll(){
       $('subtitle').textContent=(z.name||z.zone_id)+' · 现场感知';
     }
   }catch(e){ /* 网络抖动时保持上一屏 */ }
+}
+
+// ---------- 绘制区域 ----------
+// 在抓拍图上拖拽画矩形，保存到后台配置，板端 15 秒内拉取后
+// 就会把区域画在实时画面上，并统计每个区域里的人。
+//
+// 坐标系：摄像头像素 640x480。抓拍图的实际像素尺寸未必是 640x480，
+// 所以这里按显示尺寸做一次换算，存的是原始像素坐标。
+const RCOLORS=['#B4362A','#2E6B48','#9A6B12','#2B5F8C','#6B3F8C'];
+let RSTATE={regions:[],drawing:false,drag:null,pending:null,stage:null};
+
+function rscale(){
+  // 返回 {sx, sy} 把显示像素换算回摄像头像素
+  const img=$('mimg');
+  if(!img||!img.naturalWidth) return {sx:1,sy:1};
+  return {sx:640/img.naturalWidth, sy:480/img.naturalHeight};
+}
+
+function rrender(){
+  // 把区域画在画布上（画布绝对定位覆盖在图片上，尺寸跟随图片显示）
+  const cv=$('rcanvas'), img=$('mimg');
+  if(!cv||!img) return;
+  const w=img.clientWidth, h=img.clientHeight;
+  if(!w||!h){ cv.width=0; cv.height=0; return; }
+  // canvas 的固有尺寸 = 像素数；CSS 尺寸显式设成图片的显示尺寸。
+  // 不能靠 CSS 的 width:100%（画布本身会参与父容器撑宽，导致固有尺寸 300x150 生效）。
+  if(cv.width!==w) cv.width=w;
+  if(cv.height!==h) cv.height=h;
+  cv.style.width=w+'px';
+  cv.style.height=h+'px';
+  const ctx=cv.getContext('2d');
+  ctx.clearRect(0,0,w,h);
+  // 已保存的区域
+  RSTATE.regions.forEach(r=>{
+    const s=rscale();
+    const x=r.x/s.sx, y=r.y/s.sy, rw=r.w/s.sx, rh=r.h/s.sy;
+    ctx.strokeStyle=r.color||'#fff';
+    ctx.lineWidth=2;
+    ctx.setLineDash(r.enabled===false?[6,4]:[]);
+    ctx.strokeRect(x,y,rw,rh);
+    // 名字
+    ctx.font='12px -apple-system,"PingFang SC",sans-serif';
+    const label=r.name||r.id;
+    const tw=ctx.measureText(label).width+8;
+    ctx.fillStyle='rgba(20,30,22,.8)';
+    ctx.fillRect(x,y,tw,17);
+    ctx.fillStyle=r.color||'#fff';
+    ctx.fillText(label,x+4,y+12);
+    if(r.count>0){
+      const ct=r.count+' 人';
+      const cw=ctx.measureText(ct).width+8;
+      ctx.fillStyle='rgba(20,30,22,.8)';
+      ctx.fillRect(x+rw-cw,y,cw,17);
+      ctx.fillStyle='#7ee787';
+      ctx.fillText(ct,x+rw-cw+4,y+12);
+    }
+  });
+  // 正在拖拽的新框
+  if(RSTATE.drag){
+    const {x0,y0,x1,y1}=RSTATE.drag;
+    ctx.setLineDash([]);
+    ctx.strokeStyle='#7ee787'; ctx.lineWidth=2;
+    ctx.strokeRect(Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0));
+    ctx.fillStyle='rgba(126,231,135,.14)';
+    ctx.fillRect(Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0));
+  }
+  ctx.setLineDash([]);
+}
+
+function rlistRender(){
+  const host=$('ritems');
+  if(!host) return;
+  if(!RSTATE.regions.length){
+    host.innerHTML='<div class="empty2">还没有区域。点左下角「绘制区域」，然后在图上拖拽。</div>';
+    return;
+  }
+  host.innerHTML=RSTATE.regions.map((r,i)=>
+    '<div class="ritem">'+
+      '<span class="rswatch" style="background:'+(r.color||'#fff')+'"></span>'+
+      '<span class="rname">'+esc(r.name||r.id)+'</span>'+
+      '<span class="rcnt">'+(r.count||0)+' 人</span>'+
+      '<button class="rdel" data-del="'+esc(r.id)+'" title="删除">×</button>'+
+    '</div>').join('');
+  host.querySelectorAll('[data-del]').forEach(b=>{
+    b.onclick=()=>{
+      RSTATE.regions=RSTATE.regions.filter(r=>r.id!==b.dataset.del);
+      rrender(); rlistRender();
+    };
+  });
+}
+
+async function rload(){
+  try{
+    const d=await (await fetch(api('/api/regions'))).json();
+    RSTATE.regions=(d.regions||[]).map(r=>Object.assign({},r));
+    rrender(); rlistRender();
+  }catch(e){ /* 保持上一屏 */ }
+}
+
+function rpick(e){
+  // 点击已保存区域 -> 选中并可改名
+  const cv=$('rcanvas');
+  const rect=cv.getBoundingClientRect();
+  const mx=e.clientX-rect.left, my=e.clientY-rect.top;
+  const s=rscale();
+  for(let i=RSTATE.regions.length-1;i>=0;i--){
+    const r=RSTATE.regions[i];
+    const x=r.x/s.sx, y=r.y/s.sy, rw=r.w/s.sx, rh=r.h/s.sy;
+    if(mx>=x&&mx<=x+rw&&my>=y&&my<=y+rh){
+      RSTATE.pending=r.id;
+      $('rnameinput').value=r.name||'';
+      $('rname').classList.add('on');
+      $('rnameinput').focus();
+      $('rnameinput').select();
+      rrender();
+      return;
+    }
+  }
+}
+
+function rdown(e){
+  if(!RSTATE.drawing) return;
+  e.preventDefault();
+  const cv=$('rcanvas');
+  const rect=cv.getBoundingClientRect();
+  RSTATE.drag={x0:e.clientX-rect.left, y0:e.clientY-rect.top,
+               x1:e.clientX-rect.left, y1:e.clientY-rect.top};
+  rrender();
+}
+
+function rmove(e){
+  if(!RSTATE.drag) return;
+  const cv=$('rcanvas');
+  const rect=cv.getBoundingClientRect();
+  RSTATE.drag.x1=e.clientX-rect.left;
+  RSTATE.drag.y1=e.clientY-rect.top;
+  rrender();
+}
+
+function rup(){
+  if(!RSTATE.drag) return;
+  const {x0,y0,x1,y1}=RSTATE.drag;
+  RSTATE.drag=null;
+  const s=rscale();
+  const x=Math.round(Math.min(x0,x1)*s.sx), y=Math.round(Math.min(y0,y1)*s.sy);
+  const w=Math.round(Math.abs(x1-x0)*s.sx), h=Math.round(Math.abs(y1-y0)*s.sy);
+  if(w<8||h<8){ rrender(); return; }        // 太小当作误点击
+  const id='r'+(Date.now().toString(36));
+  const color=RCOLORS[RSTATE.regions.length%RCOLORS.length];
+  RSTATE.regions.push({id:id,name:'区域'+(RSTATE.regions.length+1),
+                       x:x,y:y,w:w,h:h,color:color,enabled:true,count:0});
+  RSTATE.pending=id;
+  const nin=$('rnameinput'), nbox=$('rname');
+  if(nin) nin.value='';
+  if(nbox) nbox.classList.add('on');
+  if(nin) nin.focus();
+  rrender(); rlistRender();
+}
+
+async function rsave(){
+  try{
+    const r=await (await fetch(api('/api/config'),{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({regions:RSTATE.regions.map(r=>({
+        id:r.id,name:r.name,x:r.x,y:r.y,w:r.w,h:r.h,color:r.color,enabled:r.enabled}))})
+    })).json();
+    if(r.ok){
+      await rload();
+      $('rname').classList.remove('on');
+      $('rtools').classList.remove('on');
+      $('mstage').classList.remove('draw');
+      RSTATE.drawing=false;
+      poll();
+    }else alert('保存失败');
+  }catch(e){ alert('保存失败：'+e.message); }
+}
+
+function rtoolsShow(on){
+  $('rtools').classList.toggle('on',!!on);
+  $('rlist').classList.toggle('on',!!on);
 }
 
 // ---------- 配置面板 ----------

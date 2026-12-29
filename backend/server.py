@@ -49,7 +49,14 @@ CONFIG_FILE = os.path.join(DATA, "config.json")   # 后台可编辑的配置（�
 EDITABLE_KEYS = ("kb", "alarm_zone", "zone", "alarm_enabled", "alarm_cooldown_s",
                  "person_conf", "count_window_size", "alarm_confirm_frames",
                  "alarm_gap_frames", "alarm_min_area", "crop_check_interval_s",
-                 "crop_prompt", "wake_words", "light_mode", "light_duty")
+                 "crop_prompt", "wake_words", "light_mode", "light_duty",
+                 "regions")
+
+# 绘制区域：摄像头像素坐标系（640x480）里的矩形。
+# 每项：{id, name, x, y, w, h, color, count, enabled}
+# 后台看图手绘矩形 -> 保存 -> 板端按框统计区域内人数。
+REGION_COLORS = ("#B4362A", "#2E6B48", "#9A6B12", "#2B5F8C", "#6B3F8C")
+REGION_MAX = 32          # 最多 32 个区域，防止配置被写坏
 
 _lock = threading.Lock()
 _events = []          # 最近事件（倒序存储的列表，index 0 = 最新）
@@ -136,6 +143,46 @@ def _validate_config(patch):
         out["crop_prompt"] = str(patch["crop_prompt"])[:300]
     if "wake_words" in patch and isinstance(patch["wake_words"], list):
         out["wake_words"] = [str(w).strip()[:20] for w in patch["wake_words"] if str(w).strip()][:8]
+    if "regions" in patch and isinstance(patch["regions"], list):
+        out["regions"] = _normalize_regions(patch["regions"])
+    return out
+
+
+def _normalize_regions(items):
+    """校验并归一化绘制区域列表。
+
+    区域是摄像头像素坐标（640x480）里的矩形，后台手绘产生，
+    所以这里要做边界裁剪和去重，防止一个坏框下发到板端。
+    """
+    out = []
+    seen = set()
+    for it in items[:REGION_MAX]:
+        if not isinstance(it, dict):
+            continue
+        try:
+            x = max(0, min(639, int(it.get("x", 0))))
+            y = max(0, min(479, int(it.get("y", 0))))
+            w = max(1, min(640 - x, int(it.get("w", 0) or 0)))
+            h = max(1, min(480 - y, int(it.get("h", 0) or 0)))
+        except (TypeError, ValueError):
+            continue
+        if w < 4 or h < 4:
+            continue                      # 太小的框多半是误点击
+        name = str(it.get("name", "")).strip()[:24] or "区域"
+        color = str(it.get("color", "")).strip()
+        if color not in REGION_COLORS:
+            color = REGION_COLORS[len(out) % len(REGION_COLORS)]
+        key = (x, y, w, h)
+        if key in seen:
+            continue                      # 同位置的重复框丢弃
+        seen.add(key)
+        out.append({
+            "id": str(it.get("id", ""))[:32] or ("r%d" % (len(out) + 1)),
+            "name": name,
+            "x": x, "y": y, "w": w, "h": h,
+            "color": color,
+            "enabled": bool(it.get("enabled", True)),
+        })
     return out
 
 
@@ -196,6 +243,11 @@ def _touch_device(ev):
         d["health"] = dict(health)
         d["health_ts"] = ev.get("ts", time.time())
         _check_health(dev, d, health)
+    # 绘制区域的人数：板端按区域统计好一起上报
+    rc = ev.get("region_counts")
+    if isinstance(rc, dict) and rc:
+        d["region_counts"] = {str(k): int(v or 0) for k, v in rc.items()}
+        d["region_counts_ts"] = ev.get("ts", time.time())
     if dev in _offline_alerted:
         _offline_alerted.discard(dev)
         _push_webhook("设备恢复在线", "%s（%s）已恢复上报" % (dev, d.get("zone_name")), "info")
@@ -344,6 +396,12 @@ def _load_existing():
             if isinstance(h, dict) and h:
                 d["health"] = dict(h)
                 d["health_ts"] = ts
+            # 绘制区域的人数：板端按区域统计好一起上报
+            rc = ev.get("region_counts")
+            if isinstance(rc, dict) and rc:
+                d["region_counts"] = {str(k): int(v or 0)
+                                      for k, v in rc.items()}
+                d["region_counts_ts"] = ts
 
 
 def _update_zone(ev):
@@ -572,6 +630,29 @@ class Handler(BaseHTTPRequestHandler):
                     }
                     ds.append(item)
             return self._send(200, json.dumps({"devices": ds}, ensure_ascii=False))
+        if u.path == "/api/regions":
+            # 绘制区域：配置里的矩形 + 各设备上报的实时人数
+            with _lock:
+                regs = list(_config.get("regions") or [])
+                devs = list(_devices.values())
+            # 把各设备的区域人数汇总（多设备时取和）
+            counts = {}
+            for d in devs:
+                for rid, n in (d.get("region_counts") or {}).items():
+                    counts[rid] = counts.get(rid, 0) + int(n or 0)
+            out = []
+            for r in regs:
+                item = dict(r)
+                item["count"] = int(counts.get(r.get("id"), 0))
+                out.append(item)
+            # 没有配置但设备报了区域的，也列出来（防止前端空白）
+            known = {r.get("id") for r in out}
+            for rid, n in counts.items():
+                if rid not in known:
+                    out.append({"id": rid, "name": rid, "x": 0, "y": 0,
+                               "w": 0, "h": 0, "color": REGION_COLORS[0],
+                               "enabled": True, "count": int(n)})
+            return self._send(200, json.dumps({"regions": out}, ensure_ascii=False))
         if u.path == "/api/route":
             # 多节点联动：给出分流推荐（人数最少的空闲片区）
             now = time.time()

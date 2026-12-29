@@ -76,6 +76,9 @@ DEFAULT_CONFIG = {
     "wake_max_speech_ms": 2600,       # VAD 最长一句时长（唤醒词用）
     "light_mode": "auto",             # auto=暗光自动开 | on=常亮 | off=关闭
     "light_duty": 60,                 # 补光灯亮度百分比
+    # 绘制区域：后台看抓拍图手绘的矩形（摄像头像素 640x480 坐标系）
+    # 每项 {id, name, x, y, w, h, color, enabled}，区域内有人的时候框会高亮
+    "regions": [],
     "replay_enabled": True,           # 事件上报时附带事发前关键帧
     "replay_frames": 30,               # 环形缓冲保留帧数（每秒 1 帧）
     "replay_interval_s": 1.0,          # 缓冲采样间隔
@@ -175,7 +178,8 @@ def pull_remote_config(backend_url, current):
     allowed = ("kb", "alarm_zone", "zone", "alarm_enabled", "alarm_cooldown_s",
                "person_conf", "count_window_size", "alarm_confirm_frames",
                "alarm_gap_frames", "alarm_min_area", "crop_check_interval_s",
-               "crop_prompt", "wake_words", "light_mode", "light_duty")
+               "crop_prompt", "wake_words", "light_mode", "light_duty",
+               "regions")
     merged = dict(current)
     changed = False
     for key in allowed:
@@ -804,6 +808,8 @@ class OrchardGuard:
         self._prev_frame_count = 0
         self.count_window = []
         self.count_window_size = int(cfg.get("count_window_size", 5))
+        # 绘制区域的人数：{region_id: 人数}
+        self.region_counts = {}
         self.intruder_hits = 0          # 连续检出「警戒区内有人」的帧数
         self.intruder_miss = 0          # 连续漏检帧数（用于抗抖动）
         self.intruder_last = 0          # 最近一次确认的闯入人数
@@ -994,6 +1000,8 @@ class OrchardGuard:
             # 出现「灯明明亮着、界面却显示关闭」时无从排查。
             "light_mode": getattr(self.autolight, "mode", None),
             "light_on": bool(getattr(self.autolight, "on", False)),
+            # 绘制区域的人数，后台按区域显示实时人数
+            "region_counts": dict(self.region_counts) if self.region_counts else None,
             "health": read_health(),
         }
         if extra:
@@ -1038,6 +1046,36 @@ class OrchardGuard:
     def _valid_people(self, objs):
         return [o for o in objs if self._is_valid_person(o)]
 
+    def _region_counts(self, people):
+        """按后台绘制的区域统计人数。
+
+        区域是摄像头像素坐标里的矩形（后台看图手绘），
+        这里用检测框的中心点判断落在哪个区域里——和警戒区判定一致。
+        一个人只计入最先命中的区域，避免重复计数。
+        """
+        regs = self.cfg.get("regions") or []
+        if not isinstance(regs, list) or not regs:
+            return {}
+        counts = {}
+        for o in people:
+            cx = o.x + o.w / 2
+            cy = o.y + o.h / 2
+            for r in regs:
+                if not isinstance(r, dict) or not r.get("enabled", True):
+                    continue
+                try:
+                    rx = int(r.get("x", 0)); ry = int(r.get("y", 0))
+                    rw = int(r.get("w", 0)); rh = int(r.get("h", 0))
+                    rid = str(r.get("id", ""))
+                except (TypeError, ValueError):
+                    continue
+                if rw <= 0 or rh <= 0 or not rid:
+                    continue
+                if rx <= cx <= rx + rw and ry <= cy <= ry + rh:
+                    counts[rid] = counts.get(rid, 0) + 1
+                    break           # 只算第一个命中的区域
+        return counts
+
     def draw_overlay(self, img, objs):
         """画警戒区与检测框。警戒区用角标样式，避免大黄框挡住画面。"""
         z = self.cfg.get("alarm_zone") or {}
@@ -1054,6 +1092,35 @@ class OrchardGuard:
                 img.draw_rect(sx if dx > 0 else sx - 2,
                               sy if dy > 0 else sy - 2, 2, corner, color)
             img.draw_string(x + 8, y + 6, "警戒区", color, 0.52)
+        # 绘制区域：后台手绘的矩形，画在画面上，区域内有人时高亮。
+        # 用半透明色块 + 边框，区域名标在左上角，人数标在右上角。
+        for r in (self.cfg.get("regions") or []):
+            if not isinstance(r, dict) or not r.get("enabled", True):
+                continue
+            try:
+                rx, ry = int(r.get("x", 0)), int(r.get("y", 0))
+                rw, rh = int(r.get("w", 0)), int(r.get("h", 0))
+                rid = str(r.get("id", ""))
+            except (TypeError, ValueError):
+                continue
+            if rw <= 0 or rh <= 0:
+                continue
+            n = int(self.region_counts.get(rid, 0) or 0)
+            color = (image.COLOR_RED if n > 0 else image.COLOR_YELLOW)
+            # 框线
+            img.draw_rect(rx, ry, rw, rh, color, 2)
+            # 区域名（左上）
+            name = str(r.get("name", ""))[:8]
+            if name:
+                lw = 7 * len(name) + 6
+                img.draw_rect(rx, ry, lw, 17, image.COLOR_BLACK, -1)
+                img.draw_string(rx + 3, ry + 3, name, color, 0.46)
+            # 人数（右上）
+            if n > 0:
+                txt = "%d 人" % n
+                tw = 7 * len(txt) + 6
+                img.draw_rect(rx + rw - tw, ry, tw, 17, image.COLOR_BLACK, -1)
+                img.draw_string(rx + rw - tw + 3, ry + 3, txt, color, 0.46)
         for o in objs:
             if self.labels[o.class_id] != "person":
                 continue
@@ -1079,6 +1146,14 @@ class OrchardGuard:
             self.count_window.pop(0)
         ordered = sorted(self.count_window)
         self.person_count = ordered[len(ordered) // 2]
+        # 绘制区域的人数：同样取最近若干帧的中位数，避免单帧抖动。
+        rc = self._region_counts(people)
+        if rc:
+            self.region_counts.update(rc)
+            # 数量变少的区域要显式置 0，否则会一直留着旧人数
+            for r in (self.cfg.get("regions") or []):
+                if isinstance(r, dict) and r.get("id") and r.get("id") not in rc:
+                    self.region_counts[r["id"]] = 0
         # 人次：只统计「人数变多」的部分（新进来的人），人离开不扣减。
         # 站着不动的人不会被重复计数。
         if self.person_count > self._prev_frame_count:
