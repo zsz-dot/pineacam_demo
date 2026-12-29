@@ -18,12 +18,33 @@
   },
   "person_conf": 0.45,
   "alarm_zone": {
-    "x": 379,
-    "y": 203,
-    "w": 246,
-    "h": 243
+    "x": 165,
+    "y": 50,
+    "w": 318,
+    "h": 259
   },
-  "light_mode": "auto",
+  "light_mode": "off",
   "light_duty": 60,
-  "regions": []
+  "regions": [
+    {
+      "id": "rmy9031p5",
+      "name": "区域1",
+      "x": 263,
+      "y": 391,
+      "w": 282,
+      "h": 44,
+      "color": "#B4362A",
+      "enabled": true
+    },
+    {
+      "id": "rmy9033dc",
+      "name": "区域2",
+      "x": 535,
+      "y": 39,
+      "w": 50,
+      "h": 234,
+      "color": "#2E6B48",
+      "enabled": true
+    }
+  ]
 }

@@ -56,5 +56,5 @@
   "replay_frames": 30,
   "replay_interval_s": 1.0,
   "light_duty": 60,
-  "light_mode": "auto"
+  "light_mode": "off"
 }

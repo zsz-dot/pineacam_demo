@@ -112,17 +112,20 @@ def load_config():
                 cfg.update(user)
     except Exception as exc:
         print("[config] 读取失败，使用默认配置:", exc, flush=True)
-    # 开机时补光灯固定从「自动」模式起步。
+    # 开机时补光灯固定从「关闭」模式起步。
     #
-    # 原因：用户在屏上点过按钮后，light_mode 会变成 on/off 并写回磁盘；
-    # 下次开机如果直接沿用那个值，机器会带着「常亮」或「关闭」启动——
-    # 但需求是每次开机都应是自动模式（白天不亮、暗了自动亮）。
-    # 所以磁盘上记住的 light_mode 只用于本次运行期间的行为，
-    # 开机一律重置为 auto；用户本次运行中点的按钮依然立即生效。
+    # 需求（用户明确要求）：重启后射灯必须是关的，不能自己亮起来。
+    # 之前这里是「开机一律重置为 auto」，在环境偏暗时（摄像头对着天花板、
+    # 曝光拉到 70ms）开机 3 秒后 auto 就会判定为暗、自动开灯 ——
+    # 表现就是「重启后灯直接亮着」，和期望不符。
+    #
+    # 现在固定 off：开机不亮，用户在屏幕上点「开」或「自动」才改变。
+    # 磁盘上记住的 light_mode 只用于本次运行期间的行为，
+    # 用户本次运行中点的按钮依然立即生效并写回磁盘。
     saved = cfg.get("light_mode")
-    if saved and saved != "auto":
-        print("[light] 开机重置为自动模式（上次选择: %s）" % saved, flush=True)
-    cfg["light_mode"] = "auto"
+    if saved and saved != "off":
+        print("[light] 开机重置为关闭模式（上次选择: %s）" % saved, flush=True)
+    cfg["light_mode"] = "off"
     return cfg
 
 
@@ -594,6 +597,11 @@ class AutoLight:
             self.light = None
         if self.mode == self.MODE_ON:
             self._set(True)
+        else:
+            # auto / off 都要**显式关一次**。
+            # 硬件灯在系统重启后可能保持上次的通电状态（之前是开的就是亮的），
+            # 不显式 off 的话，「off 模式」也可能是亮着的。
+            self._set(False)
 
     # ---- 底层开关 ----
     def _set(self, on):

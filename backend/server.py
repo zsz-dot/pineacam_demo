@@ -143,6 +143,18 @@ def _validate_config(patch):
         out["crop_prompt"] = str(patch["crop_prompt"])[:300]
     if "wake_words" in patch and isinstance(patch["wake_words"], list):
         out["wake_words"] = [str(w).strip()[:20] for w in patch["wake_words"] if str(w).strip()][:8]
+    # 补光灯模式：只接受三个合法值。
+    # 之前 light_mode 虽在 EDITABLE_KEYS 里，但这里没有对应分支，
+    # POST 会被静默丢弃（saved 里没有它），后台改不动灯的模式。
+    if "light_mode" in patch:
+        lm = str(patch["light_mode"]).strip().lower()
+        if lm in ("auto", "on", "off"):
+            out["light_mode"] = lm
+    if "light_duty" in patch:
+        try:
+            out["light_duty"] = max(0, min(100, int(patch["light_duty"])))
+        except (TypeError, ValueError):
+            pass
     if "regions" in patch and isinstance(patch["regions"], list):
         out["regions"] = _normalize_regions(patch["regions"])
     return out
