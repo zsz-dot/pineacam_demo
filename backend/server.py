@@ -732,13 +732,14 @@ class Handler(BaseHTTPRequestHandler):
                               json.dumps({"ok": ok, "saved": list(patch.keys()),
                                           "version": digest}, ensure_ascii=False))
 
-        # 远程指令下发：重启应用 / 重启系统 / 播报 / 刷新配置
+        # 远程指令下发：重启应用 / 重启系统 / 播报 / 刷新配置 / 主动抓拍
         if u.path == "/api/command":
             dev = body.get("device")
             action = body.get("action")
-            if not dev or action not in ("restart_app", "reboot", "speak", "refresh_config"):
+            if not dev or action not in ("restart_app", "reboot", "speak",
+                                         "refresh_config", "snapshot"):
                 return self._send(400, json.dumps(
-                    {"ok": False, "error": "device 与 action(action=restart_app|reboot|speak|refresh_config) 必填"},
+                    {"ok": False, "error": "device 与 action(action=restart_app|reboot|speak|refresh_config|snapshot) 必填"},
                     ensure_ascii=False))
             params = {k: v for k, v in body.items() if k not in ("device", "action")}
             queue_command(dev, action, **params)

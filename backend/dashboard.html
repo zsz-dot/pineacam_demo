@@ -397,7 +397,7 @@ const TYPES={
   intrusion:['越界闯入','alarm'], person_count:['客流统计',''], alarm:['语音告警','alarm'],
   qa:['语音问答','qa'], crop:['作物异常','alarm'], system:['系统事件',''],
   offline:['离线降级','alarm'], online:['恢复联机',''], health:['健康告警','alarm'],
-  command:['远程指令',''], test:['测试','']
+  command:['远程指令',''], test:['测试',''], snapshot:['手动抓拍','']
 };
 const $api=id=>document.getElementById(id);
 
@@ -464,6 +464,7 @@ function renderDevices(dv){
         (ok?'':'　健康数据已过期')+'</span>'+
       '</div>'+
       '<div class="dev-act">'+
+        '<button class="btn" data-dev="'+esc(d.device)+'" data-cmd="snapshot">抓拍</button>'+
         '<button class="btn" data-dev="'+esc(d.device)+'" data-cmd="restart_app">重启应用</button>'+
         '<button class="btn" data-dev="'+esc(d.device)+'" data-cmd="refresh_config">刷新配置</button>'+
         '<button class="btn danger" data-dev="'+esc(d.device)+'" data-cmd="reboot">重启设备</button>'+
@@ -471,12 +472,13 @@ function renderDevices(dv){
     '</div>';
   }).join('');
   host.querySelectorAll('button[data-cmd]').forEach(b=>{
-    b.onclick=()=>runCommand(b.dataset.dev,b.dataset.cmd);
+    b.onclick=()=>runCommand(b.dataset.dev,b.dataset.cmd,b);
   });
 }
 
-async function runCommand(dev,action){
+async function runCommand(dev,action,btn){
   if(action==='reboot'&&!confirm('重启 '+dev+' ？设备会离线约 1 分钟')) return;
+  if(action==='snapshot'){ return manualSnapshot(dev, btn); }
   try{
     const r=await (await fetch(api('/api/command'),{method:'POST',
       headers:{'Content-Type':'application/json'},
@@ -484,6 +486,72 @@ async function runCommand(dev,action){
     if(r.ok) alert('已下发：'+(action==='restart_app'?'重启应用':action==='reboot'?'重启设备':'刷新配置'));
     else alert('下发失败：'+(r.error||'未知错误'));
   }catch(e){ alert('请求失败：'+e.message); }
+}
+
+// ---------- 主动抓拍后直接进入绘制 ----------
+// 点「抓拍」-> 下发 snapshot 指令给设备 -> 设备用当前帧抓一张图上报
+// -> 事件流里出现 snapshot 事件（带图片）-> 自动打开大图并进入画框模式。
+let _snapWatch = null;
+
+async function manualSnapshot(dev, btn){
+  if(_snapWatch){ alert('上一次抓拍还在等待设备回应…'); return; }
+  const label = btn ? btn.textContent : '抓拍';
+  if(btn){ btn.disabled = true; btn.textContent = '抓拍中…'; }
+  try{
+    const r=await (await fetch(api('/api/command'),{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({device:dev,action:'snapshot'})})).json();
+    if(!r.ok){
+      alert('下发失败：'+(r.error||'未知错误'));
+      if(btn){ btn.disabled=false; btn.textContent=label; }
+      return;
+    }
+    // 记下当前最新事件的时间戳，等一条更新的 snapshot 事件
+    const before = await (await fetch(api('/api/events?limit=1'))).json();
+    const t0 = ((before.events||[])[0]||{}).ts || 0;
+    if(btn) btn.textContent = '等设备回应…';
+
+    _snapWatch = {dev:dev, t0:t0, btn:btn, label:label,
+                  deadline: Date.now()+20000,
+                  timer: setInterval(_pollSnapshot, 700)};
+  }catch(e){
+    alert('请求失败：'+e.message);
+    if(btn){ btn.disabled=false; btn.textContent=label; }
+  }
+}
+
+async function _pollSnapshot(){
+  const w=_snapWatch;
+  if(!w) return;
+  try{
+    const d=await (await fetch(api('/api/events?limit=40'))).json();
+    const evs=d.events||[];
+    // 找时间戳比下发时更新、且带 shot_id 的 snapshot 事件
+    const hit=evs.find(e=>e.type==='snapshot' && e.shot_id &&
+                        (e.ts||0)>=w.t0);
+    if(hit){
+      clearInterval(w.timer);
+      _snapWatch=null;
+      if(w.btn){ w.btn.disabled=false; w.btn.textContent=w.label; }
+      openShotDraw('/shot/'+hit.shot_id);
+      return;
+    }
+  }catch(e){ /* 继续等 */ }
+  if(Date.now()>w.deadline){
+    clearInterval(w.timer);
+    _snapWatch=null;
+    if(w.btn){ w.btn.disabled=false; w.btn.textContent=w.label; }
+    alert('设备 20 秒内没有回传抓拍图。请确认设备在线，再看「事件」里是否出现「手动抓拍」。');
+  }
+}
+
+function openShotDraw(src){
+  // 打开大图并自动进入「绘制区域」模式，方便直接画框
+  $('mimg').src=src;
+  $('modal').classList.add('on');
+  rtoolsShow(true);
+  rload();
+  setDrawMode('region');
 }
 
 // ---------- 渲染：片区 / 热力 / 分流 ----------

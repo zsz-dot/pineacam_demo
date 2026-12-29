@@ -928,6 +928,8 @@ class OrchardGuard:
         except Exception as exc:
             print("[ui] 触摸屏不可用:", type(exc).__name__, exc, flush=True)
         self.qa_request = threading.Event()   # 主循环/唤醒词置位，问答线程录一句问题
+        # 后台「抓拍」指令置位；主循环看到后用当前帧抓图并上报
+        self._snapshot_request = False
         self.qa_mode = cfg.get("qa_mode") or "wake"
         if self.qa_mode not in ("wake", "touch", "always"):
             self.qa_mode = "wake"
@@ -1052,6 +1054,21 @@ class OrchardGuard:
                   flush=True)
         except Exception as exc:
             print("[report] 异常:", type(exc).__name__, exc, flush=True)
+
+    def _snapshot_worker(self, frame):
+        """主动抓拍：把主循环传来的帧编码成 JPEG 上报（后台界面用）。
+
+        单独起线程做编码和上报：编码一帧约几十毫秒、上报要等 HTTP，
+        放主循环里会直接掉帧（之前实测抓拍能把帧率从 28 压到 1~4 FPS）。
+        """
+        try:
+            tmp = "/tmp/orchard_manual_snap.jpg"
+            frame.save(tmp)
+            with open(tmp, "rb") as fh:
+                jpeg = fh.read()
+            self.report("snapshot", "手动抓拍", jpeg)
+        except Exception as exc:
+            print("[snap] 主动抓拍编码失败:", type(exc).__name__, exc, flush=True)
 
     # ---------------------------------------------------------- 检测逻辑
 
@@ -1786,6 +1803,13 @@ class OrchardGuard:
             elif action == "refresh_config":
                 self._last_cfg_pull = 0.0
                 self._maybe_pull_config()
+            elif action == "snapshot":
+                # 主动抓拍：后台在界面上点「抓拍」后发的指令。
+                # 不能在这个线程里读摄像头（会和主循环抢设备，之前踩过
+                # 并发读摄像头导致整机卡死），所以只置个标志，
+                # 由主循环用当前帧另存并上报。
+                self._snapshot_request = True
+                print("[snap] 收到主动抓拍请求", flush=True)
             else:
                 print("[cmd] 未知指令: %s" % action, flush=True)
         except Exception as exc:
@@ -1830,6 +1854,19 @@ class OrchardGuard:
                     self._schedule_crop_check(img)
                     # 帧环形缓冲：每秒存 1 帧，事件时可回看前后画面
                     self.frame_buf.push(img)
+                    # 主动抓拍：后台点「抓拍」后在这里取当前帧上报。
+                    # 用主循环已有的帧（不重新读摄像头），
+                    # 并且编码+上报放到后台线程，避免卡主循环掉帧。
+                    if self._snapshot_request:
+                        self._snapshot_request = False
+                        try:
+                            snap = img.copy()      # 主循环这份帧接下来还要画，先拷一份
+                            threading.Thread(target=self._snapshot_worker,
+                                             args=(snap,), daemon=True).start()
+                            print("[snap] 已执行主动抓拍", flush=True)
+                        except Exception as exc:
+                            print("[snap] 主动抓拍失败:", type(exc).__name__, exc,
+                                  flush=True)
                     # 补光灯：auto 模式按曝光自动开关（内部有 3 秒节流）
                     try:
                         self.autolight.maybe_update(self.cam)
