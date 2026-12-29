@@ -632,26 +632,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps({"devices": ds}, ensure_ascii=False))
         if u.path == "/api/regions":
             # 绘制区域：配置里的矩形 + 各设备上报的实时人数
+            now = time.time()
             with _lock:
                 regs = list(_config.get("regions") or [])
                 devs = list(_devices.values())
-            # 把各设备的区域人数汇总（多设备时取和）
+            # 只统计在线设备的人数。离线设备的旧计数留着会把
+            # 早已删掉的区域又「复活」出来（区域 id 只存在设备上报里）。
             counts = {}
             for d in devs:
+                if now - d.get("last_seen", 0) > OFFLINE_TIMEOUT_S:
+                    continue
+                if now - d.get("region_counts_ts", 0) > OFFLINE_TIMEOUT_S:
+                    continue
                 for rid, n in (d.get("region_counts") or {}).items():
                     counts[rid] = counts.get(rid, 0) + int(n or 0)
+            # 只返回配置里定义的区域。设备可能还在报已经删除的区域 id，
+            # 那些没有矩形、没有名字，列出来只会让界面多出一堆空条目。
             out = []
             for r in regs:
                 item = dict(r)
                 item["count"] = int(counts.get(r.get("id"), 0))
                 out.append(item)
-            # 没有配置但设备报了区域的，也列出来（防止前端空白）
-            known = {r.get("id") for r in out}
-            for rid, n in counts.items():
-                if rid not in known:
-                    out.append({"id": rid, "name": rid, "x": 0, "y": 0,
-                               "w": 0, "h": 0, "color": REGION_COLORS[0],
-                               "enabled": True, "count": int(n)})
             return self._send(200, json.dumps({"regions": out}, ensure_ascii=False))
         if u.path == "/api/route":
             # 多节点联动：给出分流推荐（人数最少的空闲片区）
