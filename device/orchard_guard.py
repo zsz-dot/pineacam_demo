@@ -550,11 +550,26 @@ class AutoLight:
     MODE_OFF = "off"
     MODES = (MODE_AUTO, MODE_ON, MODE_OFF)
 
-    # 曝光阈值（微秒）：> 45ms 认为光线不足（实测暗光 70ms，开灯后 30ms）
-    DARK_EXPOSURE = 45000
+    # 曝光阈值（微秒）
+    # 实测：无灯 70ms（暗） / 开灯后 30ms / 白天 < 20ms
+    DARK_EXPOSURE = 45000          # 旧阈值，保留给采样判据之外的兼容用途
 
-    # 开机后这段时间内不做自动判断（秒）：等摄像头 AE 收敛，曝光值才有意义
-    WARMUP_S = 3.0
+    # ---- 自动模式判定参数 ----
+    #
+    # 关键教训（曾经灯每 6~8 秒开关一次、界面跟着闪）：
+    # 用「曝光值」判断明暗时，灯本身就会改变曝光值 —— 灯灭曝光 70ms
+    # 判成「暗」→ 开灯 → 曝光降到 30ms 判成「亮」→ 关灯 → 曝光回到 70ms…
+    # 这是自激反馈环：只要「开灯阈值」和「关灯阈值」是同一个数（或太近），
+    # 落在 30~70ms 之间的任何环境光都会让灯无限翻转。
+    #
+    # 解法是**回差（hysteresis）**：开灯的门槛要远高于开灯后的曝光值。
+    # 开灯后曝光 ≈30ms，所以关灯阈值设在 20ms —— 开灯后 30ms 不满足
+    # 「< 20ms」，灯就会稳定地亮着，不会自己把自己关掉。
+    WARMUP_S = 3.0            # 开机预热：等摄像头 AE 收敛，再开始判断
+    EVAL_INTERVAL_S = 120.0   # 环境光评估周期（秒）：2 分钟才测一次
+    ON_EXPOSURE = 52000       # 曝光 > 52ms  → 判定暗，开灯
+    OFF_EXPOSURE = 20000      # 曝光 < 20ms  → 判定亮，关灯
+    # 20~52ms 之间是回差带：保持当前状态不动，不在临界点反复切换
 
     def __init__(self, mode="auto", duty=60):
         self.mode = mode if mode in self.MODES else self.MODE_AUTO
@@ -566,6 +581,8 @@ class AutoLight:
         self._boot_time = time.time()    # 开机时刻，用于跳过 AE 未收敛的预热期
         self._dark_hits = 0
         self._bright_hits = 0
+        self._last_eval = 0.0            # 上一次环境光评估的时刻
+        self._switched_at = 0.0          # 上一次切灯的时刻（用于冷却）
         try:
             from maix import light as maix_light
             self.light = maix_light.Light()
@@ -607,6 +624,7 @@ class AutoLight:
             self._set(False)
         else:
             self._last_check = 0.0     # 立即重新判断
+            self._last_eval = 0.0      # 回到 auto 时立即评估一次
         print("[light] 模式切换为 %s" % self.mode, flush=True)
         return self.mode
 
@@ -614,6 +632,7 @@ class AutoLight:
         if mode in self.MODES:
             self.mode = mode
             self._last_check = 0.0
+            self._last_eval = 0.0      # 切模式后立即评估一次
             if mode == self.MODE_ON:
                 self._set(True)
             elif mode == self.MODE_OFF:
@@ -626,17 +645,20 @@ class AutoLight:
             return "灯故障"
         return {"auto": "灯·自动", "on": "灯·常亮", "off": "灯·关"}[self.mode]
 
-    # ---- auto 模式：按曝光判断 ----
+    # ---- auto 模式：按曝光判断（带回差，防自激）----
     def maybe_update(self, cam=None):
-        """在主循环里周期调用。auto 模式根据曝光决定开关。
+        """在主循环里周期调用。auto 模式按曝光决定开关。
 
-        用「连续 2 次判断一致才切换」来避免临界点反复抖动。
-        cam 传摄像头对象，这里自己读曝光（节流之后才读，避免每帧查询）。
+        防抖设计（由此避免灯反复翻转）：
+        1. **回差**：开灯门槛 52ms、关灯门槛 20ms。开灯后曝光约 30ms，
+           处在回差带内（20~52ms）→ 保持不动，不会自己把自己关掉；
+           灯灭时曝光 70ms → 高于 52ms → 开灯，之后稳定。
+        2. 评估周期 2 分钟（不是每 3 秒都判），白天/夜里切换最多滞后
+           2 分钟，但彻底避免了在阈值附近抖动。
+        3. 切灯后冷却几秒，等 AE 稳定，避免刚切的读数又触发反向判断。
 
-        开机后的前几帧曝光值不可靠（摄像头 AE 还在收敛），所以刚启动时
-        跳过前 WARMUP_S 秒的判定，等曝光稳定了再开始判断——否则开机
-        头一次读到偏大的曝光值就会误判成「暗光」把灯打开，或者反过来
-        在白天误开灯。
+        注意：这里**不在主循环里关灯采样**（那要 sleep 1 秒多会卡住主循环、
+        直接掉帧）。靠回差足以断开反馈环。
         """
         if self.light is None or self.mode != self.MODE_AUTO:
             return
@@ -647,24 +669,32 @@ class AutoLight:
         if now - self._last_check < self._check_interval:
             return
         self._last_check = now
+        # 切灯后冷却：刚切过等 AE 稳一稳，避免自己制造的抖动又触发判断
+        if now - self._switched_at < 4.0:
+            return
+        if now - self._last_eval < self.EVAL_INTERVAL_S:
+            return
+        self._last_eval = now
         if cam is None:
             return
         try:
-            exposure = cam.exposure()
+            exposure = float(cam.exposure())
         except Exception:
             return
-        dark = exposure > self.DARK_EXPOSURE
-        if dark:
-            self._dark_hits += 1
-            self._bright_hits = 0
-        else:
-            self._bright_hits += 1
-            self._dark_hits = 0
-        # 连续 2 次一致才动作，避免在阈值附近来回闪
-        if dark and self._dark_hits >= 2 and not self.on:
+
+        if exposure > self.ON_EXPOSURE and not self.on:
             self._set(True)
-        elif not dark and self._bright_hits >= 2 and self.on:
+            self._switched_at = time.time()
+            print("[light] 曝光 %.0fms > %.0fms -> 开灯"
+                  % (exposure / 1000, self.ON_EXPOSURE / 1000), flush=True)
+        elif exposure < self.OFF_EXPOSURE and self.on:
             self._set(False)
+            self._switched_at = time.time()
+            print("[light] 曝光 %.0fms < %.0fms -> 关灯"
+                  % (exposure / 1000, self.OFF_EXPOSURE / 1000), flush=True)
+        else:
+            # 落在回差带内：保持现状，不动作（绝大多数时候走这里）
+            pass
 
     def close(self):
         try:
