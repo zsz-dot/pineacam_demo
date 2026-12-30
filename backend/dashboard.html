@@ -163,6 +163,9 @@ main{max-width:1280px; margin:0 auto; padding:0 32px 64px}
 .ev .body{min-width:0; flex:1}
 .ev .when{font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums}
 .ev .what{margin:1px 0 3px; font-size:13px; overflow-wrap:anywhere}
+/* 视觉模型给这起事件写的现场描述（告警事件带 scene_desc） */
+.ev .scene{margin:3px 0 2px; font-size:12px; color:#6B7F6E; line-height:1.5;
+  overflow-wrap:anywhere; padding-left:2px; border-left:2px solid #C8D8CC}
 .kind{font-family:var(--serif); font-size:11px; letter-spacing:.5px;
   color:var(--green); border-bottom:1px solid #B6D3BE; margin-right:7px}
 .kind.alarm{color:var(--fruit); border-color:#E2B0A8}
@@ -508,6 +511,7 @@ function renderDevices(dv){
       '</div>'+
       '<div class="dev-act">'+
         '<button class="btn" data-dev="'+esc(d.device)+'" data-cmd="snapshot">抓拍</button>'+
+        '<button class="btn" data-dev="'+esc(d.device)+'" data-cmd="crop_check">作物巡检</button>'+
         '<button class="btn" data-dev="'+esc(d.device)+'" data-cmd="restart_app">重启应用</button>'+
         '<button class="btn" data-dev="'+esc(d.device)+'" data-cmd="refresh_config">刷新配置</button>'+
         '<button class="btn danger" data-dev="'+esc(d.device)+'" data-cmd="reboot">重启设备</button>'+
@@ -522,11 +526,14 @@ function renderDevices(dv){
 async function runCommand(dev,action,btn){
   if(action==='reboot'&&!confirm('重启 '+dev+' ？设备会离线约 1 分钟')) return;
   if(action==='snapshot'){ return manualSnapshot(dev, btn); }
+  const LABELS={restart_app:'重启应用', reboot:'重启设备',
+                refresh_config:'刷新配置', crop_check:'作物巡检'};
   try{
     const r=await (await fetch(api('/api/command'),{method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({device:dev,action})})).json();
-    if(r.ok) alert('已下发：'+(action==='restart_app'?'重启应用':action==='reboot'?'重启设备':'刷新配置'));
+    if(r.ok) alert('已下发：'+(LABELS[action]||action)
+      + (action==='crop_check' ? '（1~2 分钟后事件流里会出现结果）' : ''));
     else alert('下发失败：'+(r.error||'未知错误'));
   }catch(e){ alert('请求失败：'+e.message); }
 }
@@ -716,12 +723,17 @@ function renderEvents(ev,total){
         x.replay_saved.map(f=>'<img src="/shot/'+esc(f.file)+'" loading="lazy" alt="回放 '+f.offset_s+' 秒" data-off="'+f.offset_s+'">').join('')+
       '</div>':'';
     const meta=[x.zone&&x.zone.name,x.person_count!=null?x.person_count+' 人':''].filter(Boolean).join('　');
+    // 视觉模型（MiniCPM-V）给这起事件写的现场描述。
+    // 告警事件里带 scene_desc，单独一行显示，比只看「有 N 人进入警戒区」
+    // 直观得多（能看到人具体在做什么）。
+    const scene=x.scene_desc?'<div class="scene">👁 '+esc(x.scene_desc)+'</div>':'';
     return '<div class="ev">'+img+
       '<div class="body">'+
         '<div class="when">'+fmt(x.ts)+
           (meta?'　'+esc(meta):'')+'</div>'+
         '<div class="what"><span class="kind '+(isAlarm?'alarm':t[1])+'">'+esc(t[0])+'</span>'+
           esc(x.desc||x.message||'')+'</div>'+
+        scene+
         strip+
       '</div></div>';
   }).join('');

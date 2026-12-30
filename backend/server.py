@@ -49,7 +49,8 @@ CONFIG_FILE = os.path.join(DATA, "config.json")   # 后台可编辑的配置（�
 EDITABLE_KEYS = ("kb", "alarm_zone", "zone", "alarm_enabled", "alarm_cooldown_s",
                  "person_conf", "count_window_size", "alarm_confirm_frames",
                  "alarm_gap_frames", "alarm_min_area", "crop_check_interval_s",
-                 "crop_prompt", "wake_words", "light_mode", "light_duty",
+                 "crop_prompt", "alarm_vision_desc", "alarm_vision_prompt",
+                 "wake_words", "light_mode", "light_duty",
                  "regions")
 
 # 绘制区域：摄像头像素坐标系（640x480）里的矩形。
@@ -141,6 +142,11 @@ def _validate_config(patch):
                 pass
     if "crop_prompt" in patch:
         out["crop_prompt"] = str(patch["crop_prompt"])[:300]
+    # 越界告警时用视觉模型描述现场（MiniCPM-V）
+    if "alarm_vision_desc" in patch:
+        out["alarm_vision_desc"] = bool(patch["alarm_vision_desc"])
+    if "alarm_vision_prompt" in patch:
+        out["alarm_vision_prompt"] = str(patch["alarm_vision_prompt"])[:300]
     if "wake_words" in patch and isinstance(patch["wake_words"], list):
         out["wake_words"] = [str(w).strip()[:20] for w in patch["wake_words"] if str(w).strip()][:8]
     # 补光灯模式：只接受三个合法值。
@@ -754,7 +760,8 @@ class Handler(BaseHTTPRequestHandler):
             dev = body.get("device")
             action = body.get("action")
             if not dev or action not in ("restart_app", "reboot", "speak",
-                                         "refresh_config", "snapshot"):
+                                         "refresh_config", "snapshot",
+                                         "crop_check"):
                 return self._send(400, json.dumps(
                     {"ok": False, "error": "device 与 action(action=restart_app|reboot|speak|refresh_config|snapshot) 必填"},
                     ensure_ascii=False))

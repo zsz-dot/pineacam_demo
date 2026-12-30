@@ -67,6 +67,11 @@ DEFAULT_CONFIG = {
     "count_report_interval_s": 20.0,
     "crop_check_interval_s": 0,         # >0 时定时抓拍做作物异常初筛
     "crop_prompt": "",                  # 非空且开启作物检查时覆盖默认提示词
+    # 越界告警时用视觉模型描述现场画面（MiniCPM-V）。
+    # 默认开：告警本来就带抓拍图，让模型看一眼图把「发生了什么」写进事件，
+    # 比只报一个数字有用得多。关掉就不调云端，告警照常。
+    "alarm_vision_desc": True,
+    "alarm_vision_prompt": "",          # 非空时覆盖默认提示词
     "qa_always_listen": True,
     "qa_mode": "touch",               # wake=语音唤醒词 | touch=点屏提问 | always=常开
     "wake_words": ["你好果园", "小果小果", "你好小果", "果园助手"],
@@ -182,7 +187,8 @@ def pull_remote_config(backend_url, current):
     allowed = ("kb", "alarm_zone", "zone", "alarm_enabled", "alarm_cooldown_s",
                "person_conf", "count_window_size", "alarm_confirm_frames",
                "alarm_gap_frames", "alarm_min_area", "crop_check_interval_s",
-               "crop_prompt", "wake_words", "light_mode", "light_duty",
+               "crop_prompt", "alarm_vision_desc", "alarm_vision_prompt",
+               "wake_words", "light_mode", "light_duty",
                "regions")
     merged = dict(current)
     changed = False
@@ -855,6 +861,8 @@ class OrchardGuard:
         self.last_alarm_ts = 0.0
         self.last_count_report = 0.0
         self.last_crop_check = 0.0
+        # 后台「立即检查」指令置位；主循环看到后立刻做一次作物巡检
+        self._crop_request = False
         self.status = "启动中…"
         self.detail = ""
         self.banner = ""
@@ -1316,6 +1324,33 @@ class OrchardGuard:
         extra = {"intruders": self.intruder_last, "confirm_frames": need}
         if replay:
             extra["replay"] = replay
+        # 视觉大模型补充现场描述（MiniCPM-V）。
+        # 之前在告警这条链路上只上报「有 N 人进入警戒区」一个数字，
+        # 因为 crop_check_interval_s 默认 0（作物检查从来没启用），
+        # 云端视觉模型的调用次数实际只有 1 次 —— 模型基本是空跑的。
+        # 告警本身就是「有图有真相」的场景，顺手让模型看一眼图，
+        # 把「发生了什么」写进事件描述，看板上一眼能看懂。
+        # 只在抓拍成功、云端可用、且开关开着时才调；失败静默跳过，
+        # 绝不能因为模型慢了拖住告警上报/播报。
+        vision_desc = None
+        if jpeg and self.cloud.enabled and self.cfg.get("alarm_vision_desc", True):
+            try:
+                vision_desc = self.cloud.describe_image(
+                    jpeg,
+                    self.cfg.get("alarm_vision_prompt") or
+                    ("这是果园监控画面。请用一句话描述：画面里有几个人、"
+                     "在做什么、有没有翻越围栏或伸手摘果等危险动作。"
+                     "只描述看到的事实，不要猜测。"))
+                if vision_desc:
+                    vision_desc = vision_desc.replace("\n", " ").strip()[:160]
+                    extra["scene_desc"] = vision_desc
+                    print("[alarm] 视觉描述: %s" % vision_desc[:80], flush=True)
+            except Exception as exc:
+                print("[alarm] 视觉描述失败:", type(exc).__name__, exc, flush=True)
+        # 上报的 desc 用模型描述替换成更具体的内容（原来只有「有 N 人进入警戒区」）
+        if vision_desc:
+            self.detail = "%s 有 %d 人进入警戒区 · %s" % (
+                self.zone.get("name"), self.intruder_last, vision_desc)
         self.report("intrusion", self.detail, jpeg, extra=extra)
         self.speak(text, blocking=False)
 
@@ -1361,10 +1396,17 @@ class OrchardGuard:
         """
         interval = float(self.cfg.get("crop_check_interval_s", 0) or 0)
         if interval <= 0 or not self.cloud.enabled:
+            # 手动「立即检查」不受 interval 限制：用户点了就该立刻查一次
+            if self._crop_request:
+                self._crop_request = False
+                frame = img.copy() if img is not None else None
+                threading.Thread(target=self._crop_check_worker, args=(frame,),
+                                 daemon=True).start()
             return
         now = time.time()
-        if now - self.last_crop_check < interval:
+        if now - self.last_crop_check < interval and not self._crop_request:
             return
+        self._crop_request = False
         self.last_crop_check = now
         frame = img.copy() if img is not None else None
         threading.Thread(target=self._crop_check_worker, args=(frame,),
@@ -1824,6 +1866,12 @@ class OrchardGuard:
                 # 由主循环用当前帧另存并上报。
                 self._snapshot_request = True
                 print("[snap] 收到主动抓拍请求", flush=True)
+            elif action == "crop_check":
+                # 后台点「立即检查」：立刻做一次作物巡检（不等 interval）。
+                # 同样只置标志，由主循环用当前帧另存，
+                # 不能在指令线程里读摄像头。
+                self._crop_request = True
+                print("[crop] 收到立即检查请求", flush=True)
             else:
                 print("[cmd] 未知指令: %s" % action, flush=True)
         except Exception as exc:
