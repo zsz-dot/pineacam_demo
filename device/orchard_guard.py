@@ -324,8 +324,13 @@ class CloudQA:
             print("[cloud] 初始化失败:", type(exc).__name__, exc, flush=True)
             self.enabled = False
 
-    def ask(self, question):
-        """返回答案文本；不可用时返回 None（调用方负责降级）。"""
+    def ask(self, question, max_tokens=800):
+        """返回答案文本；不可用时返回 None（调用方负责降级）。
+
+        max_tokens 可调：MiniCPM5-2B 是推理模型，先出 reasoning_tokens
+        再出 content。prompt 长了（比如报表里塞了一堆数据）推理会更长，
+        800 会被 reasoning 吃光、content 变空 —— 这时要把预算放大。
+        """
         if not self.enabled:
             return None
         try:
@@ -336,7 +341,7 @@ class CloudQA:
                 "stream": False,
                 # MiniCPM5-2B 是推理模型：max_tokens 给小了会全部被 reasoning_tokens
                 # 吃掉，content 返回空串（实测 200 -> 空，800 -> 正常）。
-                "max_tokens": 800,
+                "max_tokens": int(max_tokens),
             }
             url = self.env.api_origin + "/v1/chat/completions"
             signed = devsig.build(self.signer, "POST", url,
@@ -347,8 +352,16 @@ class CloudQA:
                 print("[cloud] HTTP %s" % status, flush=True)
                 return None
             doc = json.loads(body)
-            text = doc["choices"][0]["message"].get("content", "")
-            return text.strip() or None
+            text = (doc["choices"][0]["message"].get("content") or "").strip()
+            if not text:
+                # content 空多半是 reasoning_tokens 把 max_tokens 吃光了
+                # （MiniCPM5-2B 是推理模型）。把用量打出来，方便调预算。
+                usage = doc.get("usage") or {}
+                print("[cloud] 空回复 completion_tokens=%s reasoning_tokens=%s" % (
+                    usage.get("completion_tokens"),
+                    (usage.get("completion_tokens_details") or {}).get("reasoning_tokens")),
+                    flush=True)
+            return text or None
         except Exception as exc:
             print("[cloud] 请求失败:", type(exc).__name__, exc, flush=True)
             return None
@@ -1289,6 +1302,28 @@ class OrchardGuard:
                             extra={"person_delta": self.person_count,
                                    "new_entries": entries})
 
+    def _report_insight_worker(self, prompt):
+        """后台「报表解读」：把 24h 客流数据交给云端文本模型读成一句话。
+
+        模型在云端（MiniCPM5-2B），设备有 MAP 绑定凭证、后台没有，
+        所以这条链路走后端下发指令 → 设备代问 → 结果回传事件。
+        结果以 system 事件的形式上报（后台按 event_id 认领）。
+        """
+        try:
+            # 报表 prompt 里有十几个数字，推理链比普通问答长得多。
+            # 实测 max_tokens=800 时 reasoning_tokens 会吃满 800、
+            # content 返回空串；给到 2000 才稳定出话。
+            ans = self.cloud.ask(prompt, max_tokens=2000)
+        except Exception as exc:
+            print("[insight] 云端调用失败:", type(exc).__name__, exc, flush=True)
+            return
+        if not ans:
+            print("[insight] 模型没有返回解读", flush=True)
+            return
+        ans = ans.replace("\n", " ").strip()[:400]
+        print("[insight] 解读: %s" % ans[:120], flush=True)
+        self.report("insight", ans, extra={"insight": ans})
+
     def _alarm_worker(self, text, need, frame=None):
         """后台线程：抓拍 → 组装回放 → 上报 → 语音播报。
 
@@ -1872,6 +1907,16 @@ class OrchardGuard:
                 # 不能在指令线程里读摄像头。
                 self._crop_request = True
                 print("[crop] 收到立即检查请求", flush=True)
+            elif action == "report_insight":
+                # 后台「报表解读」：让云端文本模型把 24h 数字读成一句话。
+                # 数据在 params 里（后台拼好了），模型在云端，
+                # 设备只是代发请求——后台没有云端凭证，设备有。
+                # 不能在这个线程同步等云端（会卡住指令队列），丢后台线程。
+                prompt = str(params.get("prompt") or "")
+                if prompt:
+                    threading.Thread(target=self._report_insight_worker,
+                                     args=(prompt,), daemon=True).start()
+                print("[insight] 收到报表解读请求", flush=True)
             else:
                 print("[cmd] 未知指令: %s" % action, flush=True)
         except Exception as exc:

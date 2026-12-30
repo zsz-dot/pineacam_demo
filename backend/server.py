@@ -68,6 +68,11 @@ _devices = {}         # device_id -> {zone_id, last_seen, name}
 _offline_alerted = set()            # 已推送过离线告警的设备，避免重复刷
 _config = {}          # 后台可编辑配置（仅 EDITABLE_KEYS）
 
+# 报表解读（AI 小结）：后台算好 24h 数字 —— 发给设备 -> 设备用云端模型
+# 读成一句话 -> 结果作为 system/insight 事件回来。
+# 设备有 MAP 凭证，后台没有，所以模型调用必须由设备代发。
+_insight = {"text": "", "ts": 0.0, "request_id": "", "pending": False}
+
 
 def _load_config():
     """读取后台配置覆盖文件（不存在则为空）。"""
@@ -226,6 +231,41 @@ def _check_auth(handler):
         if auth.startswith("Bearer "):
             token = auth[7:].strip()
     return token == API_TOKEN
+
+
+def _build_insight_prompt(rep):
+    """把 24h 报表数字拼成给云端文本模型的提示词。
+
+    只给模型「事实数字」，让它输出一句话的人工解读。
+    不在这里生成结论 —— 结论必须来自模型，前端只展示。
+    """
+    visits = rep.get("visits") or 0
+    alarms = rep.get("alarms") or {}
+    by_hour = rep.get("visits_by_hour") or {}
+    peak = (rep.get("avg_peak") or [{}])[0]
+    quiet = (rep.get("avg_quiet") or [{}])[0]
+    rec = (rep.get("recommendation") or {}).get("suggestion") or ""
+    hour_lines = []
+    for h in sorted(int(k) for k in by_hour.keys()):
+        v = by_hour[str(h)] or 0
+        if v > 0:
+            hour_lines.append("%d点:%d人" % (h, v))
+    parts = [
+        "你是果园运营的分析助手。请根据下面这份近 24 小时的客流数据，",
+        "用一句简洁的中文总结（不超过 60 字）：说明客流高峰在什么时段、",
+        "空闲时段是什么时候、有什么运营建议。只输出一句话，不要分点，不要寒暄。",
+        "",
+        "数据：",
+        "今日到访 %d 人次" % visits,
+        "各时段人次：%s" % ("，".join(hour_lines) if hour_lines else "暂无"),
+        "高峰时段：%s" % (peak.get("label") or "暂无"),
+        "空闲时段：%s" % (quiet.get("label") or "暂无"),
+        "越界告警 %d 次" % int(alarms.get("intrusion") or 0),
+        "作物异常 %d 次" % int(alarms.get("crop") or 0),
+    ]
+    if rec:
+        parts.append("系统规则给出的建议：%s" % rec)
+    return "\n".join(parts)
 
 
 def _push_webhook(title, text, level="warn"):
@@ -592,6 +632,12 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 zs = list(_zone_state.values())
             return self._send(200, json.dumps({"zones": zs}, ensure_ascii=False))
+        if u.path == "/api/insight":
+            # 报表解读（AI 小结）：设备用云端文本模型把 24h 数字读成一句话。
+            # 没有就返回空文本，前端显示「点一下生成解读」。
+            with _lock:
+                snap = dict(_insight)
+            return self._send(200, json.dumps(snap, ensure_ascii=False))
         if u.path == "/api/report":
             # 数据分析报表（P3）：客流趋势 / 峰值时段 / 采摘建议
             try:
@@ -726,7 +772,8 @@ class Handler(BaseHTTPRequestHandler):
         if not _check_auth(self):
             return self._send(401, b'{"error":"unauthorized"}',
                               "application/json")
-        if u.path not in ("/api/event", "/api/config", "/api/command"):
+        if u.path not in ("/api/event", "/api/config", "/api/command",
+                          "/api/insight"):
             return self._send(404, b'{"error":"not found"}')
         try:
             n = int(self.headers.get("Content-Length", 0))
@@ -772,11 +819,50 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps({"ok": True, "device": dev,
                                                "action": action}, ensure_ascii=False))
 
+        # 报表解读：后台拼 24h 数字 -> 下发给设备 -> 设备用云端模型读成一句话
+        if u.path == "/api/insight":
+            try:
+                rep = analytics.build_report(list(_events))
+            except Exception as exc:
+                return self._send(500, json.dumps(
+                    {"ok": False, "error": str(exc)}, ensure_ascii=False))
+            dev = body.get("device") or ""
+            if not dev:
+                # 没指定就用最近在线的设备
+                now = time.time()
+                with _lock:
+                    online = [k for k, d in _devices.items()
+                              if now - d.get("last_seen", 0) <= OFFLINE_TIMEOUT_S]
+                dev = online[0] if online else ""
+            if not dev:
+                return self._send(400, json.dumps(
+                    {"ok": False, "error": "没有在线设备"}, ensure_ascii=False))
+            prompt = _build_insight_prompt(rep)
+            queue_command(dev, "report_insight", prompt=prompt)
+            with _lock:
+                _insight["pending"] = True
+            _append_event({"type": "command", "ts": time.time(), "zone": {},
+                           "desc": "下发报表解读给 %s" % dev, "device": dev})
+            return self._send(200, json.dumps(
+                {"ok": True, "device": dev, "action": "report_insight"},
+                ensure_ascii=False))
+
         # 事件上报
         ev = body
         ev.setdefault("ts", time.time())
         ev.setdefault("type", "system")
         ev.setdefault("zone", {})
+        # 「报表解读」结果：设备代问云端模型后回报，认领到 _insight。
+        if ev.get("type") == "insight":
+            txt = str(ev.get("insight") or ev.get("desc") or "").strip()
+            if txt:
+                with _lock:
+                    _insight.update({"text": txt[:400], "ts": time.time(),
+                                     "pending": False})
+            _append_event({"type": "system", "ts": time.time(),
+                           "zone": ev.get("zone") or {},
+                           "desc": "报表解读已生成", "device": ev.get("device")})
+            return self._send(200, json.dumps({"ok": True}, ensure_ascii=False))
         _save_replay(ev)
         _save_shot(ev)
         _touch_device(ev)
